@@ -26,6 +26,34 @@ Both records routes query only Chia SQLite for coins. The cursor route uses keys
 
 Both routes reject malformed 32-byte puzzle hashes with 400; `/Wallet/coins` also rejects missing, malformed, or oversized cursor state with 400. The legacy route preserves balance fields but skips balance calculation for groups omitted because their requested page has no coins, and reuses the result for repeated hashes within one request. A unique matching hash still requires an all-history balance scan; removing that cost would change the legacy response contract. A deterministic SQLite test verifies that coins confirmed, or spends recorded, after a cursor's snapshot height do not change its later pages. This does not simulate a live chain reorganization; the cursor block-hash check returns 409 when its snapshot block changes.
 
+## Planned `/Wallet/coins` sync contract (not implemented yet)
+
+`/Wallet/coins` is a new route, so its current experimental request and response are not a compatibility contract. When implementing this change, put the request, responses, error codes, and **Client recovery procedure** below in the generated Swagger/OpenAPI documentation. Keep this section until the implementation and Swagger description agree.
+
+First page request example (the client supplies one previously observed chain point, not a checkpoint list):
+
+```json
+{"puzzleHash":"0x...","matchBy":"both","height":9000100,"headerHash":"0x...","pageLength":100}
+```
+
+`matchBy` is `puzzleHash`, `hint`, or `both` (default `puzzleHash`). `both` is set union by coin ID: a coin matching both indexes appears once. `height` and `headerHash` must be supplied together; omit both for a complete fetch. `pageLength` defaults to 100 and is limited to 1–200. Incremental sync always includes spent coins; it has no `includeSpentCoins`, `startHeight`, or `endHeight` filter. Reject invalid combinations and changed filters on a continuation with 400.
+
+For a supplied chain point, compare its hash with the current main-chain block at that height. On mismatch, return 409 with a machine-readable `height_hash_mismatch` code and no coin data. On match, choose a current main-chain snapshot and return coins whose confirmation height is greater than the supplied height **or** whose effective spent height is greater than it, up to the snapshot. A complete fetch returns every matching canonical coin as of the snapshot. Response shape:
+
+```json
+{"snapshotHeight":9000200,"snapshotHeaderHash":"0x...","coins":[{"puzzleHash":"0x...","records":[]}],"nextCursor":"..."}
+```
+
+The last page omits `nextCursor`. The opaque cursor binds the lookup hash, `matchBy`, supplied height/hash (if any), snapshot height/hash, and last `(sortHeight, coinId)` key. Continue with the same request fields and returned cursor. Sort by `max(confirmedHeight, effectiveSpentHeight)` descending, then coin ID descending. Before each page, check that the snapshot hash is still on the main chain; if not, return 409 `snapshot_mismatch` with no coin data. A later reorganization only above the snapshot does not invalidate its coin state. Read `full_blocks` and `coin_record` in one SQLite read transaction per page, so hash checks and coin rows share a consistent database view. Do not combine an RPC hash check with a separate SQLite coin read. A first-page read also chooses the snapshot from that same view.
+
+### Client recovery procedure (include in Swagger)
+
+The client owns a small, descending list of previously received `(snapshotHeight, snapshotHeaderHash)` points. It first sends its newest point. On `height_hash_mismatch`, it tries the next older point; the server never receives or manages the list. If none match, the client omits height/hash and performs a complete fetch. On `snapshot_mismatch` during pagination, it discards that unfinished result and starts another attempt from its own saved points. It must not apply a partial page set.
+
+After successfully receiving all pages, the client rolls its local coin state back to the matched height: delete coins confirmed later and undo spends recorded later. Apply the returned current coin states and save the returned snapshot together as one local commit. For a complete fetch, replace the local result for that lookup. The client needs coin confirmation and spent heights (or an equivalent saved state) to roll back; a list of header hashes alone cannot restore coin state. A matched height need only be a shared ancestor, not the precise fork height. A notification of a new peak may prompt an early fetch, but correctness depends on these request checks rather than delivery of notifications.
+
+Technical feasibility was checked against the test node's Chia v2 SQLite schema on 2026-12-07: `full_blocks` has `header_hash`, `height`, `in_main_chain`, and an indexed `(height, in_main_chain)` main-chain lookup; `coin_record` has indexed `confirmed_index`, `spent_index`, and `puzzle_hash`; `hints` has an index on `hint`. These support single-transaction chain checks, changed-coin selection, and both-mode lookup. The SQL plan and end-to-end page latency still need measurement on real large hints during implementation. Add tests for a hash mismatch, a reorg between pages, a coin confirmed before the base but spent after it, and both-mode deduplication.
+
 ## Other retained contracts
 
 `get-puzzle` and `get-coin-solution` accept optional confirmation-height bounds, and fetch puzzle/solution by the coin's actual spent height. `get-coin-solution` retains both `coinId` and `coinIds` forms. `get-block` keeps the `blocks`/`refBlocks` shape, reference deduplication, ordering, and gzip/Base64 generator representation. Chia RPC errors and absent historical puzzle data are covered by targeted tests; the old limited PostgreSQL snapshot is not a complete live-chain equality oracle.
