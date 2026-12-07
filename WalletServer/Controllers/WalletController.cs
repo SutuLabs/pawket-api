@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Diagnostics;
 using chia.dotnet;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
@@ -26,7 +27,6 @@ namespace WalletServer.Controllers
         private readonly FilePushLog pushLogHelper;
         private readonly OnlineCounter onlineCounter;
         private readonly AppSettings appSettings;
-        private readonly HttpRpcClient rpcClient;
         private readonly FullNodeProxy client;
 
         private static string[] refererLabels = new[] { "referer" };
@@ -48,6 +48,7 @@ namespace WalletServer.Controllers
             ChainPointCache chainPoints,
             FilePushLog pushLogHelper,
             OnlineCounter onlineCounter,
+            FullNodeProxy client,
             IOptions<AppSettings> appSettings)
         {
             this.logger = logger;
@@ -59,16 +60,7 @@ namespace WalletServer.Controllers
             this.pushLogHelper = pushLogHelper;
             this.onlineCounter = onlineCounter;
             this.appSettings = appSettings.Value;
-            // command: redir :8666 :8555
-            var path = this.appSettings.Path ?? "";
-            var endpoint = new EndpointInfo
-            {
-                CertPath = path + "private_full_node.crt",
-                KeyPath = path + "private_full_node.key",
-                Uri = new Uri($"https://{this.appSettings.Host}:{this.appSettings.Port}/"),
-            };
-            this.rpcClient = new HttpRpcClient(endpoint);
-            this.client = new FullNodeProxy(this.rpcClient, "client");// { MaxRetries = 2 };
+            this.client = client;
         }
 
         public record GetRecordsRequest(
@@ -171,6 +163,7 @@ namespace WalletServer.Controllers
         [ProducesResponseType(StatusCodes.Status409Conflict)]
         public ActionResult GetCoins(GetCoinsRequest request)
         {
+            var timer = Stopwatch.StartNew();
             if (request is null || string.IsNullOrWhiteSpace(request.puzzleHash))
                 return BadRequest("Invalid request");
             if (!IsValidHash(request.puzzleHash)
@@ -200,6 +193,7 @@ namespace WalletServer.Controllers
             }
 
             using var db = coinStore.Open();
+            var dbOpenMs = timer.Elapsed.TotalMilliseconds;
             using var transaction = db.BeginTransaction(deferred: true);
             if (request.height.HasValue)
             {
@@ -217,9 +211,17 @@ namespace WalletServer.Controllers
             if (request.height.HasValue && request.height.Value > snapshot.Height)
                 return BadRequest("Invalid height");
 
+            var chainCheckMs = timer.Elapsed.TotalMilliseconds - dbOpenMs;
             var key = $"{request.puzzleHash.ToLowerInvariant()}|{request.matchBy}|{request.height}|{request.headerHash?.ToLowerInvariant()}|{snapshot.Height}|{snapshot.HeaderHash}";
-            var rows = coinSnapshots.GetOrCreate(key, () => coinStore.GetCoinSnapshot(db,
-                request.puzzleHash, request.matchBy, request.height, snapshot.Height, transaction));
+            var coinSqlMs = 0.0;
+            var rows = coinSnapshots.GetOrCreate(key, () =>
+            {
+                var sqlTimer = Stopwatch.StartNew();
+                var result = coinStore.GetCoinSnapshot(db, request.puzzleHash, request.matchBy,
+                    request.height, snapshot.Height, transaction);
+                coinSqlMs = sqlTimer.Elapsed.TotalMilliseconds;
+                return result;
+            });
             transaction.Commit();
             var start = previous?.NextIndex ?? 0;
             if (start > rows.Length) return BadRequest("Invalid cursor");
@@ -236,6 +238,8 @@ namespace WalletServer.Controllers
             {
                 new CoinPageInfo(request.puzzleHash, page.Select(x => x.Record).ToArray()),
             };
+            Response.Headers["Server-Timing"] = FormattableString.Invariant(
+                $"db-open;dur={dbOpenMs:F3},chain-check;dur={chainCheckMs:F3},coin-load;dur={coinSqlMs:F3},action;dur={timer.Elapsed.TotalMilliseconds:F3}");
             return Ok(new GetCoinsResponse(snapshot.Height, snapshot.HeaderHash, groups, next));
         }
 
