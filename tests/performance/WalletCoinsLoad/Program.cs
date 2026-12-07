@@ -44,6 +44,11 @@ else if (mode == "ahead")
     var height = first.RootElement.GetProperty("snapshotHeight").GetUInt32();
     requests.Add(new { puzzleHash = largeHint, height = height + 10,
         headerHash = "0x" + new string('0', 64) });
+    using var sample = await client.PostAsJsonAsync("Wallet/coins", requests[0]);
+    using var sampleBody = JsonDocument.Parse(await sample.Content.ReadAsStringAsync());
+    if ((int)sample.StatusCode != 409
+        || sampleBody.RootElement.GetProperty("code").GetString() != "server_behind")
+        throw new InvalidOperationException("Ahead request did not return server_behind");
 }
 else
 {
