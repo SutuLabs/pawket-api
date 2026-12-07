@@ -2,13 +2,14 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 
 const string largeHint = "0x82b7ad4c410fa706301cc4a1fc3cc0b34f1808813f8ab3a0e6774aed7b0f7131";
-if (args.Length != 4 || !new[] { "page", "addresses", "ahead" }.Contains(args[1])
+if (args.Length != 4 || !new[] { "page", "addresses", "ahead", "distinct" }.Contains(args[1])
     || !int.TryParse(args[2], out var concurrency) || concurrency is < 1 or > 128
     || !int.TryParse(args[3], out var seconds) || seconds is < 1 or > 120)
 {
-    Console.Error.WriteLine("Usage: WalletCoinsLoad <base-url> <page|addresses|ahead> <concurrency:1-128> <seconds:1-120>");
+    Console.Error.WriteLine("Usage: WalletCoinsLoad <base-url> <page|addresses|ahead|distinct> <concurrency:1-128> <seconds:1-120>");
     return 2;
 }
 
@@ -50,6 +51,28 @@ else if (mode == "ahead")
         || sampleBody.RootElement.GetProperty("code").GetString() != "server_behind")
         throw new InvalidOperationException("Ahead request did not return server_behind");
 }
+else if (mode == "distinct")
+{
+    var databasePath = Environment.GetEnvironmentVariable("CHIA_DB_PATH")
+        ?? "/chia/db/blockchain_v2_mainnet.sqlite";
+    using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath,
+        Mode = SqliteOpenMode.ReadOnly,
+    }.ToString());
+    db.Open();
+    using var command = db.CreateCommand();
+    command.CommandText = "SELECT DISTINCT puzzle_hash FROM coin_record LIMIT 100000";
+    using var reader = command.ExecuteReader();
+    while (reader.Read())
+    {
+        var hash = reader.GetFieldValue<byte[]>(0);
+        if (hash.Length == 32)
+            requests.Add(new { puzzleHash = "0x" + Convert.ToHexString(hash).ToLowerInvariant(), pageLength = 100 });
+    }
+    if (requests.Count < 1000)
+        throw new InvalidOperationException($"Only {requests.Count} distinct puzzle hashes found");
+}
 else
 {
     using var first = await InitialPage(new { puzzleHash = largeHint, matchBy = "hint", pageLength = 1000 });
@@ -67,13 +90,16 @@ var coinLoad = new ConcurrentBag<double>();
 var expectedStatus = mode == "ahead" ? 409 : 200;
 var deadline = Stopwatch.StartNew();
 var total = 0;
+var nextDistinct = -1;
 var workers = Enumerable.Range(0, concurrency).Select(async worker =>
 {
     var index = worker;
     while (deadline.Elapsed < TimeSpan.FromSeconds(seconds))
     {
-        var request = requests[index % requests.Count];
-        index += concurrency;
+        var requestIndex = mode == "distinct" ? Interlocked.Increment(ref nextDistinct) : index % requests.Count;
+        if (requestIndex >= requests.Count) break;
+        var request = requests[requestIndex];
+        if (mode != "distinct") index += concurrency;
         var timer = Stopwatch.StartNew();
         try
         {
