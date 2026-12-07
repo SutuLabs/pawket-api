@@ -4,6 +4,26 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
+if (args.Length == 3 && args[0] == "inspect")
+{
+    using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = args[1], Mode = SqliteOpenMode.ReadOnly,
+    }.ToString());
+    db.Open();
+    using var command = db.CreateCommand();
+    command.CommandText = "SELECT COUNT(*) FROM coin_record WHERE puzzle_hash=$hash";
+    var hash = args[2].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? args[2][2..] : args[2];
+    command.Parameters.AddWithValue("$hash", Convert.FromHexString(hash));
+    var timer = Stopwatch.StartNew();
+    var count = Convert.ToInt64(command.ExecuteScalar());
+    Console.WriteLine($"records={count} countMs={timer.Elapsed.TotalMilliseconds:F1}");
+    command.CommandText = "EXPLAIN QUERY PLAN SELECT coin_name FROM coin_record WHERE puzzle_hash=$hash";
+    using var plan = command.ExecuteReader();
+    while (plan.Read()) Console.WriteLine(plan.GetString(3));
+    return 0;
+}
+
 const string largeHint = "0x82b7ad4c410fa706301cc4a1fc3cc0b34f1808813f8ab3a0e6774aed7b0f7131";
 if (args.Length != 4 || !new[] { "page", "addresses", "ahead", "distinct" }.Contains(args[1])
     || !int.TryParse(args[2], out var concurrency) || concurrency is < 1 or > 128
