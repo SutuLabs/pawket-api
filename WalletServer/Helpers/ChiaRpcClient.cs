@@ -33,8 +33,8 @@ public sealed class ChiaRpcClient : IDisposable
     public async Task<long> GetPeakHeight(CancellationToken cancellationToken = default)
     {
         using var response = await Post("get_blockchain_state", "{}", cancellationToken);
-        return response.RootElement.GetProperty("blockchain_state").GetProperty("peak")
-            .GetProperty("height").GetInt64();
+        var peak = response.RootElement.GetProperty("blockchain_state").GetProperty("peak");
+        return peak.ValueKind == JsonValueKind.Null ? 0 : peak.GetProperty("height").GetInt64();
     }
 
     public async Task<CoinRecord[]> GetCoinRecordsByNames(string[] names, uint? startHeight,
@@ -73,8 +73,10 @@ public sealed class ChiaRpcClient : IDisposable
                 block.GetProperty("transactions_generator").ValueKind is JsonValueKind.Null
                     ? Array.Empty<byte>()
                     : (block.GetProperty("transactions_generator").GetString() ?? string.Empty).ToHexBytes(),
-                block.GetProperty("transactions_generator_ref_list").EnumerateArray()
-                    .Select(item => item.GetUInt32()).ToArray())).ToArray();
+                block.GetProperty("transactions_generator_ref_list") is var refs
+                    && refs.ValueKind == JsonValueKind.Array
+                    ? refs.EnumerateArray().Select(item => item.GetUInt32()).ToArray()
+                    : Array.Empty<uint>())).ToArray();
     }
 
     public async Task<bool> PushTx(WalletController.SpendBundleReq bundle,
@@ -90,7 +92,7 @@ public sealed class ChiaRpcClient : IDisposable
             JsonSerializer.Serialize(request, ChiaRpcJsonContext.Default.PushTxRpcRequest), cancellationToken);
         if (response.RootElement.TryGetProperty("status", out var status)
             && status.GetString() == "SUCCESS") return true;
-        throw new ResponseException(new Message { Command = "push_tx" }, response.RootElement.GetRawText());
+        throw new ChiaRpcException(response.RootElement.GetRawText());
     }
 
     private async Task<JsonDocument> Post(string command, string body, CancellationToken cancellationToken)
@@ -104,7 +106,7 @@ public sealed class ChiaRpcClient : IDisposable
         {
             var error = document.RootElement.TryGetProperty("error", out var value) ? value.ToString() : raw;
             document.Dispose();
-            throw new ResponseException(new Message { Command = command }, error);
+            throw new ChiaRpcException(error);
         }
         return document;
     }
@@ -128,6 +130,8 @@ public sealed class ChiaRpcClient : IDisposable
 
     public void Dispose() => http.Dispose();
 }
+
+public sealed class ChiaRpcException(string message) : Exception(message);
 
 internal record CoinRecordsRpcRequest(
     [property: JsonPropertyName("names")] string[] Names,

@@ -411,7 +411,7 @@ namespace WalletServer.Controllers
 
                 return Ok(new PushTxResult(result));
             }
-            catch (ResponseException re)
+            catch (ChiaRpcException re)
             {
                 this.logger.LogWarning($"[{DateTime.UtcNow.ToShortTimeString()}]push tx failed: {(re.InnerException is null ? re.Message : re.InnerException.Message)}");
                 status = 3;
