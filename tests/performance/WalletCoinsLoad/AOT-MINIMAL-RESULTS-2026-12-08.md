@@ -2,6 +2,8 @@
 
 Test host: `1889u`, 4 CPUs, 15 GiB RAM, Chia mainnet SQLite mounted read-only. The new API was built from this branch as `pawket-api:aot-minimal` using the repository Dockerfile and `--build-arg appUid=1000`, matching the owner of the host's `0600` Chia RPC private key. It ran as UID 1000 in a chiseled .NET 10 runtime-deps image. The previous .NET 10 API remained on port 5059 as the warm-path control. Each load generator used local HTTP, a closed loop of workers and a ten-second measurement window unless noted.
 
+Load measurements preceded the last RPC error-edge and Swagger metadata edits. Those edits do not change the `/Wallet/coins` or `/Wallet/records` hot paths; the final image was rebuilt and reran the 59-case functional suite.
+
 The final delivery image is **16,083,250 bytes** according to `docker image inspect`, versus 264 MB reported for the previous functional .NET 10 delivery image. The final non-root image started without a runtime user override and passed all **59/59** real-data migration xUnit tests. The same 59 tests also passed against the non-AOT Minimal API build. A manually submitted empty-spend invalid `push_tx` returned the same HTTP 400 and BLS error JSON as the previous API; an empty offer also retained its HTTP 400 text response.
 
 ## Warm and mixed queries
