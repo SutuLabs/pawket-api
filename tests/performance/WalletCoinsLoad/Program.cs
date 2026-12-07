@@ -94,7 +94,7 @@ var workers = Enumerable.Range(0, concurrency).Select(async worker =>
 }).ToArray();
 await Task.WhenAll(workers);
 
-static double Percentile(double[] sorted, double quantile) => sorted.Length == 0 ? double.NaN
+static double Percentile(double[] sorted, double quantile) => sorted.Length == 0 ? 0
     : sorted[Math.Min(sorted.Length - 1, (int)Math.Ceiling(quantile * sorted.Length) - 1)];
 
 var times = latencies.OrderBy(x => x).ToArray();
@@ -108,7 +108,7 @@ Console.WriteLine(JsonSerializer.Serialize(new
     expectedStatus,
     latencyMs = new { p50 = Percentile(times, .5), p95 = Percentile(times, .95),
         p99 = Percentile(times, .99), max = times.LastOrDefault() },
-    coinLoadMs = new { p50 = Percentile(loads, .5), p95 = Percentile(loads, .95) },
+    coinLoadMs = new { samples = loads.Length, p50 = Percentile(loads, .5), p95 = Percentile(loads, .95) },
 }));
 return statuses.Count == 1 && statuses.TryGetValue(expectedStatus.ToString(), out var successes)
     && successes == total ? 0 : 1;
