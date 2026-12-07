@@ -29,6 +29,22 @@ public class LegacyEdgeCasesTests
     }
 
     [Fact]
+    public async Task RecordsPageLengthIsLimitedToOneThousand()
+    {
+        using var accepted = await Client.PostAsJsonAsync("Wallet/records", new
+        {
+            puzzleHashes = new[] { Unknown }, pageLength = 1000,
+        });
+        Assert.Equal(200, (int)accepted.StatusCode);
+        using var rejected = await Client.PostAsJsonAsync("Wallet/records", new
+        {
+            puzzleHashes = new[] { Unknown }, pageLength = 1001,
+        });
+        Assert.Equal(400, (int)rejected.StatusCode);
+        Assert.Equal("Invalid page length", await rejected.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task DisconnectingOneSharedRecordsCallerDoesNotCancelAnother()
     {
         var request = new
