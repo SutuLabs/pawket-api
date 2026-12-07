@@ -29,6 +29,24 @@ public class LegacyEdgeCasesTests
     }
 
     [Fact]
+    public async Task DisconnectingOneSharedRecordsCallerDoesNotCancelAnother()
+    {
+        var request = new
+        {
+            puzzleHashes = new[] { "0x0001be99772fc31fc2beb6d999a23924c06a149f15b72b4372312a6463fb37da" },
+            includeSpentCoins = true, pageLength = 100,
+        };
+        using var canceled = new CancellationTokenSource();
+        var first = Client.PostAsJsonAsync("Wallet/records", request, canceled.Token);
+        var second = Client.PostAsJsonAsync("Wallet/records", request);
+        await Task.Delay(100);
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        using var response = await second;
+        Assert.Equal(200, (int)response.StatusCode);
+    }
+
+    [Fact]
     public async Task MissingPuzzleRetainsError()
     {
         using var response = await Client.PostAsJsonAsync("Wallet/get-puzzle", new { parentCoinId = Unknown });

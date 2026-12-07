@@ -39,6 +39,14 @@ public class ChiaCoinStoreSnapshotTests
 
             var store = new ChiaCoinStore(Options.Create(new AppSettings { ChiaDbPath = path }));
             using var firstConnection = store.Open();
+            using (var canceled = new CancellationTokenSource())
+            {
+                canceled.Cancel();
+                Assert.Throws<OperationCanceledException>(() => store.GetPage(firstConnection, hash, false, false,
+                    null, null, 10, 0, 1, cancellationToken: canceled.Token));
+                Assert.Throws<OperationCanceledException>(() => store.GetBalance(firstConnection, hash, 10,
+                    canceled.Token));
+            }
             var first = Assert.Single(store.GetPage(firstConnection, hash, false, false,
                 null, null, 10, 0, 1));
 
