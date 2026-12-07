@@ -17,4 +17,6 @@ The first upgraded 200-worker cold-distinct run sent 45,141 requests: 45,139 ret
 
 The .NET 10 build resolved `Microsoft.Data.Sqlite` 10.0.14 and `SQLitePCLRaw.bundle_e_sqlite3` 3.0.5 with no NuGet audit or Alpine RID warning. The API ran on Alpine, and the real-data migration suite passed 59/59 after the load tests.
 
+Removing DotNetZip also replaced its GZip writer with the .NET framework writer for `/Wallet/get-block` generators. The Base64 gzip bytes differ, but the decoded generator content matches the retained baseline. The old writer embedded a changing timestamp: two consecutive requests to the old API already produced different gzip bytes. Consumers must decode the gzip content rather than compare the transport bytes.
+
 For a SQLite-specific Native AOT smoke test, an isolated .NET 10 project using these same package versions was published with `mcr.microsoft.com/dotnet/sdk:10.0-noble-aot`. Its output included `libe_sqlite3.so`; the native executable opened an in-memory database and returned SQLite version 3.53.4 when run in another Linux container. This validates the SQLite package path for Linux x64 Native AOT. It does not establish that the entire ASP.NET controller application can be Native AOT published, or that a Linux musl/Alpine AOT target has been tested.
