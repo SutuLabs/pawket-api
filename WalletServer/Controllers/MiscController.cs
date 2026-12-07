@@ -1,14 +1,11 @@
 using System.Reflection;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Prometheus;
 using WalletServer.Helpers;
 
 namespace WalletServer.Controllers;
 
-[ApiController]
-[Route("[controller]")]
-public class MiscController : ControllerBase
+public class MiscController : ApiHandler
 {
     private readonly ILogger<MiscController> logger;
     private readonly PriceCacheService priceCache;
@@ -24,8 +21,7 @@ public class MiscController : ControllerBase
 
     public record PriceResponse(string Source, string From, string To, decimal Price, DateTime Time);
 
-    [HttpGet("prices")]
-    public IActionResult GetPrice()
+    public ApiResponse GetPrice()
     {
         RequestPriceCount.Inc();
 
@@ -34,8 +30,7 @@ public class MiscController : ControllerBase
         return this.Ok(prices);
     }
 
-    [HttpGet("taildb")]
-    public IActionResult GetTailDb()
+    public ApiResponse GetTailDb()
     {
         RequestTailDbCount.Inc();
 
@@ -45,8 +40,7 @@ public class MiscController : ControllerBase
         return this.Content(bytes, "application/json");
     }
 
-    [HttpGet("version")]
-    public IActionResult GetVersion()
+    public ApiResponse GetVersion()
     {
         var fileVersion = typeof(Program)
             .GetTypeInfo()

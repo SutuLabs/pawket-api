@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Collections.Concurrent;
 using chia.dotnet;
 using Microsoft.AspNetCore.Http.Extensions;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Prometheus;
@@ -15,9 +14,7 @@ using WalletServer.Helpers;
 
 namespace WalletServer.Controllers
 {
-    [ApiController]
-    [Route("[controller]")]
-    public class WalletController : ControllerBase
+    public class WalletController : ApiHandler
     {
         private readonly ILogger<WalletController> logger;
         private readonly IMemoryCache memoryCache;
@@ -141,8 +138,7 @@ namespace WalletServer.Controllers
 
         private const int MaxCoinCount = 100;
 
-        [HttpPost("records")]
-        public async Task<ActionResult> GetRecords(GetRecordsRequest request)
+        public async Task<ApiResponse> GetRecords(GetRecordsRequest request)
         {
             var timing = Stopwatch.StartNew();
             if (request is null || request.puzzleHashes is null || request.puzzleHashes.Length == 0)
@@ -252,11 +248,7 @@ namespace WalletServer.Controllers
         /// <response code="200">A page of coin records and the fixed snapshot identifier.</response>
         /// <response code="400">Invalid request or changed cursor parameters.</response>
         /// <response code="409">server_behind, height_hash_mismatch, or snapshot_mismatch; no coins returned.</response>
-        [HttpPost("coins")]
-        [ProducesResponseType(typeof(GetCoinsResponse), StatusCodes.Status200OK)]
-        [ProducesResponseType(StatusCodes.Status400BadRequest)]
-        [ProducesResponseType(StatusCodes.Status409Conflict)]
-        public ActionResult GetCoins(GetCoinsRequest request)
+        public ApiResponse GetCoins(GetCoinsRequest request)
         {
             var timer = Stopwatch.StartNew();
             if (request is null || string.IsNullOrWhiteSpace(request.puzzleHash))
@@ -391,8 +383,7 @@ namespace WalletServer.Controllers
             [property: JsonPropertyName("puzzle_hash")] string PuzzleHash
         );
 
-        [HttpPost("pushtx")]
-        public async Task<ActionResult> PushTx(PushTxRequest request)
+        public async Task<ApiResponse> PushTx(PushTxRequest request)
         {
             if (request?.bundle?.CoinSpends == null) return BadRequest("Invalid request");
             PushTxCount.WithLabels(this.HttpContext.GetReferer(logger)).Inc();
@@ -445,8 +436,7 @@ namespace WalletServer.Controllers
         public record GetParentPuzzleRequest(string parentCoinId, long? startHeight = null, ulong? endHeight = null);
         public record GetParentPuzzleResponse(string parentCoinId, ulong amount, string parentParentCoinId, string puzzleReveal);
 
-        [HttpPost("get-puzzle")]
-        public async Task<ActionResult> GetParentPuzzle(GetParentPuzzleRequest request)
+        public async Task<ApiResponse> GetParentPuzzle(GetParentPuzzleRequest request)
         {
             if (request == null || request.parentCoinId == null) return BadRequest("Invalid request");
             if (!ValidHeights(request.startHeight, request.endHeight)) return BadRequest("Invalid height range");
@@ -474,8 +464,7 @@ namespace WalletServer.Controllers
         public record GetCoinSolutionLegacyResponse(CoinSpendReq CoinSpend);
         public record GetCoinSolutionResponse(CoinSpendReq[] CoinSpends);
 
-        [HttpPost("get-coin-solution")]
-        public async Task<ActionResult> GetCoinSolution(GetCoinSolutionRequest request)
+        public async Task<ApiResponse> GetCoinSolution(GetCoinSolutionRequest request)
         {
             if (request == null) return BadRequest("Malformat request");
             var coinIds = request.coinId != null ? new[] { request.coinId } : request.coinIds != null ? request.coinIds : null;
@@ -502,8 +491,7 @@ namespace WalletServer.Controllers
 
         public record GetBlockRequest(int[]? indexes);
 
-        [HttpPost("get-block")]
-        public async Task<ActionResult> GetBlock(GetBlockRequest request)
+        public async Task<ApiResponse> GetBlock(GetBlockRequest request)
         {
             if (request == null) return BadRequest("Malformat request");
             if (request.indexes == null) return BadRequest("Invalid request");
@@ -526,8 +514,7 @@ namespace WalletServer.Controllers
         public record UploadOfferRequest(string offer);
         public record DexieErrorResponse(bool success, string error_message);
 
-        [HttpPost("offers")]
-        public async Task<ActionResult> UploadOffer(UploadOfferRequest request)
+        public async Task<ApiResponse> UploadOffer(UploadOfferRequest request)
         {
             if (request == null || string.IsNullOrEmpty(request.offer)) return BadRequest("Malformat request");
             RequestOfferUploadCount.WithLabels(this.HttpContext.GetReferer(logger)).Inc();
@@ -572,8 +559,7 @@ namespace WalletServer.Controllers
 
         public record GetNetworkInfoResponse(string name, string prefix, string chainId, string symbol, int @decimal, string explorerUrl);
 
-        [HttpGet("network")]
-        public async Task<ActionResult> GetNetworkInfo()
+        public Task<ApiResponse> GetNetworkInfo()
         {
             // TODO: the code may used when we need to check network or need compatibility.
             ////if (!this.memoryCache.TryGetValue(nameof(GetNetworkInfo), out GetNetworkInfoResponse cacheInfo))
@@ -590,7 +576,8 @@ namespace WalletServer.Controllers
             ////return Ok(cacheInfo);
 
             var net = this.appSettings.Network;
-            return Ok(new GetNetworkInfoResponse(net.Name, net.Prefix, net.ChainId, net.Symbol, net.Decimal, net.ExplorerUrl));
+            return Task.FromResult(Ok(new GetNetworkInfoResponse(net.Name, net.Prefix,
+                net.ChainId, net.Symbol, net.Decimal, net.ExplorerUrl)));
         }
 
         private static bool ValidHeights(long? start, ulong? end) =>

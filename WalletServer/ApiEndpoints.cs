@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using Microsoft.AspNetCore.Mvc;
+using WalletServer;
 using WalletServer.Controllers;
 using WalletServer.Helpers;
 
@@ -39,10 +39,10 @@ internal static class ApiEndpoints
         wallet.MapPost("/offers", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.UploadOfferRequest,
                 (h, body) => h.UploadOffer(body)));
-        wallet.MapGet("/network", (HttpContext context, WalletController handler) =>
+        wallet.MapGet("/network", async (HttpContext context, WalletController handler) =>
         {
             SetContext(handler, context);
-            return Render(handler.GetNetworkInfo().GetAwaiter().GetResult());
+            return Render(await handler.GetNetworkInfo());
         });
 
         var misc = app.MapGroup("/Misc");
@@ -52,7 +52,7 @@ internal static class ApiEndpoints
     }
 
     private static async Task<IResult> Execute<T>(HttpContext context, WalletController handler,
-        JsonTypeInfo<T> type, Func<WalletController, T, Task<ActionResult>> action)
+        JsonTypeInfo<T> type, Func<WalletController, T, Task<ApiResponse>> action)
     {
         SetContext(handler, context);
         T? body;
@@ -61,37 +61,36 @@ internal static class ApiEndpoints
         return Render(await action(handler, body!));
     }
 
-    private static void SetContext(WalletController handler, HttpContext context) =>
-        handler.ControllerContext = new ControllerContext { HttpContext = context };
+    private static void SetContext(ApiHandler handler, HttpContext context) =>
+        handler.HttpContext = context;
 
-    private static IResult Render(IActionResult result) => result switch
+    private static IResult Render(ApiResponse result) => result switch
     {
-        ObjectResult { Value: string text } obj =>
-            Results.Text(text, "text/plain", statusCode: obj.StatusCode ?? 200),
-        ObjectResult { Value: WalletController.GetRecordsResponse value } obj =>
+        { Value: string text, ContentType: not null } obj =>
+            Results.Text(text, obj.ContentType, statusCode: obj.StatusCode),
+        { Value: string text } obj =>
+            Results.Text(text, "text/plain", statusCode: obj.StatusCode),
+        { Value: WalletController.GetRecordsResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetRecordsResponse, statusCode: obj.StatusCode),
-        ObjectResult { Value: WalletController.GetCoinsResponse value } obj =>
+        { Value: WalletController.GetCoinsResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetCoinsResponse, statusCode: obj.StatusCode),
-        ObjectResult { Value: WalletController.CoinError value } obj =>
+        { Value: WalletController.CoinError value } obj =>
             Results.Json(value, AotJsonContext.Default.CoinError, statusCode: obj.StatusCode),
-        ObjectResult { Value: WalletController.PushTxResult value } obj =>
+        { Value: WalletController.PushTxResult value } obj =>
             Results.Json(value, AotJsonContext.Default.PushTxResult, statusCode: obj.StatusCode),
-        ObjectResult { Value: WalletController.GetParentPuzzleResponse value } obj =>
+        { Value: WalletController.GetParentPuzzleResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetParentPuzzleResponse, statusCode: obj.StatusCode),
-        ObjectResult { Value: WalletController.GetCoinSolutionLegacyResponse value } obj =>
+        { Value: WalletController.GetCoinSolutionLegacyResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetCoinSolutionLegacyResponse, statusCode: obj.StatusCode),
-        ObjectResult { Value: WalletController.GetCoinSolutionResponse value } obj =>
+        { Value: WalletController.GetCoinSolutionResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetCoinSolutionResponse, statusCode: obj.StatusCode),
-        ObjectResult { Value: GetBlockResponse value } obj =>
+        { Value: GetBlockResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetBlockResponse, statusCode: obj.StatusCode),
-        ObjectResult { Value: WalletController.GetNetworkInfoResponse value } obj =>
+        { Value: WalletController.GetNetworkInfoResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetNetworkInfoResponse, statusCode: obj.StatusCode),
-        ObjectResult { Value: MiscController.PriceResponse[] value } obj =>
+        { Value: MiscController.PriceResponse[] value } obj =>
             Results.Json(value, AotJsonContext.Default.PriceResponseArray, statusCode: obj.StatusCode),
-        ObjectResult obj when obj.Value is null => Results.StatusCode(obj.StatusCode ?? 200),
-        ContentResult content => Results.Text(content.Content, content.ContentType,
-            statusCode: content.StatusCode ?? 200),
-        StatusCodeResult status => Results.StatusCode(status.StatusCode),
-        _ => throw new NotSupportedException($"Unmapped API response: {result.GetType().Name}"),
+        { Value: null } obj => Results.StatusCode(obj.StatusCode),
+        _ => throw new NotSupportedException($"Unmapped API response: {result.Value?.GetType().Name}"),
     };
 }
