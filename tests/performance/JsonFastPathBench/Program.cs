@@ -61,13 +61,13 @@ var inputs = group.GetProperty("records").EnumerateArray().Select(item =>
 ResponseOutput Project()
 {
     var records = new RecordOutput[inputs.Length];
+    Span<byte> coinData = stackalloc byte[72];
     for (var i = 0; i < inputs.Length; i++)
     {
         var input = inputs[i];
         var parent = Convert.FromHexString(input.ParentCoinInfo.AsSpan(2));
         var puzzle = Convert.FromHexString(input.PuzzleHash.AsSpan(2));
         var amount = Convert.FromHexString(input.AmountHex);
-        Span<byte> coinData = stackalloc byte[72];
         parent.CopyTo(coinData);
         puzzle.CopyTo(coinData[32..]);
         amount.CopyTo(coinData[64..]);
@@ -87,7 +87,13 @@ var projected = Project();
 var typeInfo = FastJsonContext.Default.ResponseOutput;
 var bytes = JsonSerializer.SerializeToUtf8Bytes(projected, typeInfo);
 Console.WriteLine($"records={inputs.Length} bytes={bytes.Length} matchesFixture={bytes.AsSpan().SequenceEqual(fixture)}");
-if (!bytes.AsSpan().SequenceEqual(fixture)) return 1;
+if (!bytes.AsSpan().SequenceEqual(fixture))
+{
+    var offset = 0;
+    while (offset < Math.Min(bytes.Length, fixture.Length) && bytes[offset] == fixture[offset]) offset++;
+    Console.WriteLine($"firstDifference={offset} actual={System.Text.Encoding.UTF8.GetString(bytes.AsSpan(Math.Max(0, offset - 32), Math.Min(96, bytes.Length - Math.Max(0, offset - 32))))} expected={System.Text.Encoding.UTF8.GetString(fixture.AsSpan(Math.Max(0, offset - 32), Math.Min(96, fixture.Length - Math.Max(0, offset - 32))))}");
+    return 1;
+}
 
 if (args[0] == "serve")
 {
