@@ -37,6 +37,7 @@ builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(
 builder.Services.AddSingleton<FilePushLog>();
 builder.Services.AddSingleton<PriceCacheService>();
 builder.Services.AddSingleton<ChiaCoinStore>();
+builder.Services.AddSingleton<ChainPointCache>();
 builder.Services.AddSingleton<CoinSnapshotCache>();
 builder.Services.AddScoped<ChiaWalletData>();
 builder.Services.AddSingleton<OnlineCounter>();

@@ -22,6 +22,7 @@ namespace WalletServer.Controllers
         private readonly ChiaWalletData chiaData;
         private readonly ChiaCoinStore coinStore;
         private readonly CoinSnapshotCache coinSnapshots;
+        private readonly ChainPointCache chainPoints;
         private readonly FilePushLog pushLogHelper;
         private readonly OnlineCounter onlineCounter;
         private readonly AppSettings appSettings;
@@ -44,6 +45,7 @@ namespace WalletServer.Controllers
             ChiaWalletData chiaData,
             ChiaCoinStore coinStore,
             CoinSnapshotCache coinSnapshots,
+            ChainPointCache chainPoints,
             FilePushLog pushLogHelper,
             OnlineCounter onlineCounter,
             IOptions<AppSettings> appSettings)
@@ -53,6 +55,7 @@ namespace WalletServer.Controllers
             this.chiaData = chiaData;
             this.coinStore = coinStore;
             this.coinSnapshots = coinSnapshots;
+            this.chainPoints = chainPoints;
             this.pushLogHelper = pushLogHelper;
             this.onlineCounter = onlineCounter;
             this.appSettings = appSettings.Value;
@@ -187,7 +190,7 @@ namespace WalletServer.Controllers
                 { return BadRequest("Invalid cursor"); }
                 if (previous is null || !IsValidHash(previous.PuzzleHash)
                     || !IsValidHash(previous.SnapshotHeaderHash)
-                    || previous.NextIndex < 1
+                    || previous.NextIndex < 1 || previous.NextIndex > int.MaxValue - request.pageLength
                     || !previous.PuzzleHash.Equals(request.puzzleHash, StringComparison.OrdinalIgnoreCase)
                     || previous.MatchBy != request.matchBy || previous.Height != request.height
                     || !string.Equals(previous.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase)
@@ -205,7 +208,7 @@ namespace WalletServer.Controllers
                     return Conflict(new { code = "height_hash_mismatch" });
             }
             var snapshot = previous is null
-                ? coinStore.GetMainChainPoint(db, transaction: transaction)
+                ? chainPoints.GetLatest(coinStore, db, transaction)
                 : coinStore.GetMainChainPoint(db, previous.SnapshotHeight, transaction);
             if (snapshot is null) return Conflict(new { code = "snapshot_mismatch" });
             if (previous is not null && !snapshot.HeaderHash.Equals(previous.SnapshotHeaderHash,
