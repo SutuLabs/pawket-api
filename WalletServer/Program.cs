@@ -3,7 +3,6 @@ using Prometheus;
 using System.Text.Json.Serialization;
 using WalletServer.Controllers;
 using WalletServer.Helpers;
-using chia.dotnet;
 using Microsoft.Extensions.Options;
 using static System.Net.Mime.MediaTypeNames;
 
@@ -42,18 +41,7 @@ builder.Services.AddSingleton<PriceCacheService>();
 builder.Services.AddSingleton<ChiaCoinStore>();
 builder.Services.AddSingleton<ChainPointCache>();
 builder.Services.AddSingleton<CoinSnapshotCache>();
-builder.Services.AddSingleton(sp =>
-{
-    var settings = sp.GetRequiredService<IOptions<AppSettings>>().Value;
-    var path = settings.Path ?? "";
-    return new HttpRpcClient(new EndpointInfo
-    {
-        CertPath = path + "private_full_node.crt",
-        KeyPath = path + "private_full_node.key",
-        Uri = new Uri($"https://{settings.Host}:{settings.Port}/"),
-    });
-});
-builder.Services.AddSingleton(sp => new FullNodeProxy(sp.GetRequiredService<HttpRpcClient>(), "client"));
+builder.Services.AddSingleton<ChiaRpcClient>();
 builder.Services.AddSingleton<ChiaWalletData>();
 builder.Services.AddSingleton<OnlineCounter>();
 

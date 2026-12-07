@@ -28,7 +28,7 @@ namespace WalletServer.Controllers
         private readonly FilePushLog pushLogHelper;
         private readonly OnlineCounter onlineCounter;
         private readonly AppSettings appSettings;
-        private readonly FullNodeProxy client;
+        private readonly ChiaRpcClient client;
 
         private static string[] refererLabels = new[] { "referer" };
 
@@ -89,7 +89,7 @@ namespace WalletServer.Controllers
             ChainPointCache chainPoints,
             FilePushLog pushLogHelper,
             OnlineCounter onlineCounter,
-            FullNodeProxy client,
+            ChiaRpcClient client,
             IOptions<AppSettings> appSettings)
         {
             this.logger = logger;
@@ -397,24 +397,6 @@ namespace WalletServer.Controllers
             if (request?.bundle?.CoinSpends == null) return BadRequest("Invalid request");
             PushTxCount.WithLabels(this.HttpContext.GetReferer(logger)).Inc();
 
-            var bundle = new SpendBundle
-            {
-                AggregatedSignature = request.bundle.AggregatedSignature,
-                CoinSpends = request.bundle.CoinSpends
-                    .Select(cs => new CoinSpend
-                    {
-                        PuzzleReveal = cs.PuzzleReveal,
-                        Solution = cs.Solution,
-                        Coin = new Coin
-                        {
-                            Amount = cs?.Coin?.Amount ?? 0,
-                            ParentCoinInfo = cs?.Coin?.ParentCoinInfo ?? throw new Exception(""),
-                            PuzzleHash = cs?.Coin?.PuzzleHash ?? throw new Exception(""),
-                        },
-                    })
-                    .ToList(),
-            };
-
             var remoteIpAddress = this.HttpContext.GetRealIp();
             this.logger.LogDebug($"[{DateTime.UtcNow.ToShortTimeString()}]From {remoteIpAddress} pushtx using coins[{request.bundle.CoinSpends.Length}]");
             var txid = (string?)null;
@@ -423,7 +405,7 @@ namespace WalletServer.Controllers
 
             try
             {
-                var result = await this.client.PushTx(bundle);
+                var result = await this.client.PushTx(request.bundle);
 
                 if (!result)
                 {
@@ -481,21 +463,6 @@ namespace WalletServer.Controllers
             return Ok(new GetParentPuzzleResponse(request.parentCoinId, c.Amount, c.ParentCoinName, c.PuzzleReveal));
         }
 
-        private async Task<GetParentPuzzleResponse?> GetParentPuzzleByApi(GetParentPuzzleRequest request)
-        {
-            var parentCoin = await RetryAsync(_ => this.client.GetCoinRecordByName(request.parentCoinId));
-            if (!parentCoin.Spent) throw new BadHttpRequestException("Coin not spend yet.");
-
-            var spend = await RetryAsync(_ => this.client.GetPuzzleAndSolution(request.parentCoinId, parentCoin.SpentBlockIndex));
-            if (string.IsNullOrEmpty(spend.PuzzleReveal))
-            {
-                this.logger.LogWarning($"failed to get puzzle for {parentCoin.Coin.ParentCoinInfo} on {parentCoin.ConfirmedBlockIndex}");
-                throw new BadHttpRequestException("Failed to get coin.");
-            }
-
-            return new GetParentPuzzleResponse(request.parentCoinId, (ulong)parentCoin.Coin.Amount, parentCoin.Coin.ParentCoinInfo, spend.PuzzleReveal);
-        }
-
         public record GetCoinSolutionRequest(
             [property: Obsolete("legacy compatibility api")] string? coinId,
             string[]? coinIds,
@@ -531,12 +498,6 @@ namespace WalletServer.Controllers
 
             return Ok(new GetCoinSolutionResponse(coins.Select(_ => ConvertCoin(_)).ToArray()));
 
-            //if (request.coinId != null)
-            //{
-            //    var cs = await GetCoinSolutionByApi(request.coinId);
-            //    if (cs == null) return BadRequest("Failed to get coin.");
-            //    return Ok(new GetCoinSolutionResponse(cs));
-            //}
         }
 
         public record GetBlockRequest(int[]? indexes);
@@ -609,29 +570,6 @@ namespace WalletServer.Controllers
                 coin.Timestamp);
         }
 
-        private async Task<CoinSpendReq?> GetCoinSolutionByApi(string coinId)
-        {
-            var thisRecord = await this.client.GetCoinRecordByName(coinId);
-            if (!thisRecord.Spent)
-            {
-                var c = thisRecord.Coin;
-                return new CoinSpendReq(
-                    new CoinItemReq((ulong)c.Amount, c.ParentCoinInfo, c.PuzzleHash), string.Empty, string.Empty,
-                        thisRecord.ConfirmedBlockIndex, thisRecord.SpentBlockIndex, thisRecord.Timestamp);
-            }
-
-            var cs = await this.client.GetPuzzleAndSolution(coinId, thisRecord.SpentBlockIndex);
-            if (string.IsNullOrEmpty(cs.PuzzleReveal) || string.IsNullOrEmpty(cs.Solution))
-            {
-                this.logger.LogWarning($"failed to get puzzle for {thisRecord.Coin.ParentCoinInfo} on {thisRecord.ConfirmedBlockIndex}");
-                return null;
-            }
-
-            return new CoinSpendReq(
-                new CoinItemReq((ulong)cs.Coin.Amount, cs.Coin.ParentCoinInfo, cs.Coin.PuzzleHash), cs.PuzzleReveal, cs.Solution,
-                    thisRecord.ConfirmedBlockIndex, thisRecord.SpentBlockIndex, thisRecord.Timestamp);
-        }
-
         public record GetNetworkInfoResponse(string name, string prefix, string chainId, string symbol, int @decimal, string explorerUrl);
 
         [HttpGet("network")]
@@ -655,64 +593,10 @@ namespace WalletServer.Controllers
             return Ok(new GetNetworkInfoResponse(net.Name, net.Prefix, net.ChainId, net.Symbol, net.Decimal, net.ExplorerUrl));
         }
 
-        const uint MaxRetries = 3;
-        const uint RetryWait = 100;
-
         private static bool ValidHeights(long? start, ulong? end) =>
             (start == null || start is >= 0 and <= uint.MaxValue)
             && (end == null || end <= uint.MaxValue)
             && (start == null || end == null || (ulong)start.Value <= end);
-
-        private async Task<T> RetryAsync<T>(Func<CancellationToken, Task<T>> function, CancellationToken cancellationToken = default, uint? maxRetries = null)
-        {
-            var attempts = 0;
-            var lastError = "";
-            var lastRequest = new Message();
-            maxRetries ??= MaxRetries;
-
-            try
-            {
-                while (attempts <= maxRetries)
-                {
-                    try
-                    {
-                        var response = await function(cancellationToken).ConfigureAwait(false);
-                        return response;
-                    }
-                    catch (ResponseException re)
-                    {
-                        lastError = re.Message;
-                        lastRequest = re.Request;
-                    }
-
-                    if (maxRetries == 0) break;
-
-                    attempts++;
-                    var waitTime = (int)RetryWait * attempts;
-
-                    await Task.Delay(waitTime, cancellationToken).ConfigureAwait(false);
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        throw new TaskCanceledException();
-                    }
-                }
-            }
-            catch (TaskCanceledException)
-            {
-                throw;
-            }
-            catch (Exception e) // wrap eveything else in a response exception - this will include websocket or http specific failures
-            {
-                throw new ResponseException(lastRequest, "Something went wrong sending the rpc message. Inspect the InnerException for details.", e);
-            }
-
-            if (attempts == 1)
-            {
-                throw new ResponseException(lastRequest, lastError);
-            }
-
-            throw new ResponseException(lastRequest, $"Failed after {attempts} attempts, last error: {lastError}");
-        }
 
     }
 }
