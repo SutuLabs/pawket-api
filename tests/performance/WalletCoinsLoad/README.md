@@ -1,6 +1,6 @@
 # `/Wallet/coins` concurrency probe
 
-Run on the test host with the existing .NET 6 SDK image. This program sends only read requests to the migration API. It uses a fixed number of workers and a fixed duration; each worker waits for its previous response before sending another request.
+Run on the test host with the .NET 10 SDK image. This program sends only read requests to the migration API. It uses a fixed number of workers and a fixed duration; each worker waits for its previous response before sending another request.
 
 ```sh
 dotnet run --project tests/performance/WalletCoinsLoad/WalletCoinsLoad.csproj -- http://127.0.0.1:5058 page 16 10
