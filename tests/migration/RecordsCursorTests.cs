@@ -143,4 +143,31 @@ public class RecordsCursorTests
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("height_hash_mismatch", body.RootElement.GetProperty("code").GetString());
     }
+
+    [Fact]
+    public async Task SlightlyNewerClientHeightAsksClientToWait()
+    {
+        using var first = await Client.PostAsJsonAsync("Wallet/coins", new { puzzleHash = LargeHint });
+        first.EnsureSuccessStatusCode();
+        using var firstBody = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+        var serverHeight = firstBody.RootElement.GetProperty("snapshotHeight").GetUInt32();
+        var hash = "0x" + new string('0', 64);
+
+        using var near = await Client.PostAsJsonAsync("Wallet/coins", new
+        {
+            puzzleHash = LargeHint, height = serverHeight + 1, headerHash = hash,
+        });
+        Assert.Equal(409, (int)near.StatusCode);
+        using var nearBody = JsonDocument.Parse(await near.Content.ReadAsStringAsync());
+        Assert.Equal("server_behind", nearBody.RootElement.GetProperty("code").GetString());
+        Assert.Equal(serverHeight + 1, nearBody.RootElement.GetProperty("requestedHeight").GetUInt32());
+
+        using var far = await Client.PostAsJsonAsync("Wallet/coins", new
+        {
+            puzzleHash = LargeHint, height = serverHeight + 11, headerHash = hash,
+        });
+        Assert.Equal(400, (int)far.StatusCode);
+        using var farBody = JsonDocument.Parse(await far.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_height", farBody.RootElement.GetProperty("code").GetString());
+    }
 }

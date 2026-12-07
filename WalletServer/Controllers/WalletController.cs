@@ -147,7 +147,8 @@ namespace WalletServer.Controllers
         /// snapshotHeight and snapshotHeaderHash identify the completed snapshot.
         ///
         /// Client recovery: maintain your own short list of prior snapshot height/hash pairs.
-        /// On 409 height_hash_mismatch, try your next older pair; if none matches, fetch without
+        /// On 409 server_behind, wait and retry the same pair. On 409 height_hash_mismatch,
+        /// try your next older pair; if none matches, fetch without
         /// a pair. On 409 snapshot_mismatch during pagination, discard all unfinished pages and
         /// retry from a saved pair. After all pages arrive, roll local coin state back to the
         /// matched height (delete later confirmations, undo later spends), apply returned coin
@@ -156,7 +157,7 @@ namespace WalletServer.Controllers
         /// </remarks>
         /// <response code="200">A page of coin records and the fixed snapshot identifier.</response>
         /// <response code="400">Invalid request or changed cursor parameters.</response>
-        /// <response code="409">height_hash_mismatch or snapshot_mismatch; no coins returned.</response>
+        /// <response code="409">server_behind, height_hash_mismatch, or snapshot_mismatch; no coins returned.</response>
         [HttpPost("coins")]
         [ProducesResponseType(typeof(GetCoinsResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -195,12 +196,6 @@ namespace WalletServer.Controllers
             using var db = coinStore.Open();
             var dbOpenMs = timer.Elapsed.TotalMilliseconds;
             using var transaction = db.BeginTransaction(deferred: true);
-            if (request.height.HasValue)
-            {
-                var anchor = coinStore.GetMainChainPoint(db, request.height, transaction);
-                if (!string.Equals(anchor?.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase))
-                    return Conflict(new { code = "height_hash_mismatch" });
-            }
             var snapshot = previous is null
                 ? chainPoints.GetLatest(coinStore, db, transaction)
                 : coinStore.GetMainChainPoint(db, previous.SnapshotHeight, transaction);
@@ -209,7 +204,20 @@ namespace WalletServer.Controllers
                     StringComparison.OrdinalIgnoreCase))
                 return Conflict(new { code = "snapshot_mismatch" });
             if (request.height.HasValue && request.height.Value > snapshot.Height)
-                return BadRequest("Invalid height");
+            {
+                var difference = (ulong)request.height.Value - snapshot.Height;
+                if (difference <= 10)
+                    return Conflict(new { code = "server_behind", requestedHeight = request.height.Value,
+                        serverHeight = snapshot.Height });
+                return BadRequest(new { code = "invalid_height", requestedHeight = request.height.Value,
+                    serverHeight = snapshot.Height });
+            }
+            if (request.height.HasValue)
+            {
+                var anchor = coinStore.GetMainChainPoint(db, request.height, transaction);
+                if (!string.Equals(anchor?.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase))
+                    return Conflict(new { code = "height_hash_mismatch" });
+            }
 
             var chainCheckMs = timer.Elapsed.TotalMilliseconds - dbOpenMs;
             var key = $"{request.puzzleHash.ToLowerInvariant()}|{request.matchBy}|{request.height}|{request.headerHash?.ToLowerInvariant()}|{snapshot.Height}|{snapshot.HeaderHash}";
