@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using chia.dotnet;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
@@ -40,6 +41,8 @@ namespace WalletServer.Controllers
         private static readonly Counter RequestOfferUploadCount = Metrics.CreateCounter("request_offer_upload_total", "Number of offer upload request.", refererLabels);
         private static readonly SemaphoreSlim RecordsDatabaseGate = new(
             Math.Max(4, Environment.ProcessorCount * 2));
+        private static readonly ConcurrentDictionary<string, Lazy<Task<RecordsDbResult>>> RecordsInFlight = new();
+        private record RecordsDbResult(GetRecordsResponse Response, double QueueMs, double PageMs, double BalanceMs);
 
         public WalletController(
             ILogger<WalletController> logger,
@@ -122,15 +125,37 @@ namespace WalletServer.Controllers
             if (request.puzzleHashes.Any(hash => !IsValidHash(hash)))
                 return BadRequest("Invalid puzzle hash");
 
-            var infos = new List<CoinRecordInfo>();
-            var balances = new Dictionary<string, FullBalanceInfo>(StringComparer.OrdinalIgnoreCase);
-            var pageMs = 0.0;
-            var balanceMs = 0.0;
+            var key = JsonSerializer.Serialize(new
+            {
+                peak,
+                request.puzzleHashes,
+                request.startHeight, request.endHeight, request.pageStart, request.pageLength,
+                request.includeSpentCoins, request.hint,
+            });
+            var pending = RecordsInFlight.GetOrAdd(key, cacheKey => new Lazy<Task<RecordsDbResult>>(
+                () => Task.Run(async () =>
+                {
+                    try { return await QueryRecords(request, peak); }
+                    finally { RecordsInFlight.TryRemove(cacheKey, out _); }
+                }), LazyThreadSafetyMode.ExecutionAndPublication));
+            var result = await pending.Value.WaitAsync(HttpContext.RequestAborted);
+            Response.Headers["Server-Timing"] = FormattableString.Invariant(
+                $"rpc;dur={rpcMs:F3},queue;dur={result.QueueMs:F3},page;dur={result.PageMs:F3},balance;dur={result.BalanceMs:F3},action;dur={timing.Elapsed.TotalMilliseconds:F3}");
+            return Ok(result.Response);
+        }
+
+        private async Task<RecordsDbResult> QueryRecords(GetRecordsRequest request, long peak)
+        {
+            var timing = Stopwatch.StartNew();
             var queuedAt = timing.Elapsed.TotalMilliseconds;
-            await RecordsDatabaseGate.WaitAsync(HttpContext.RequestAborted);
+            await RecordsDatabaseGate.WaitAsync();
             var queueMs = timing.Elapsed.TotalMilliseconds - queuedAt;
             try
             {
+                var infos = new List<CoinRecordInfo>();
+                var balances = new Dictionary<string, FullBalanceInfo>(StringComparer.OrdinalIgnoreCase);
+                var pageMs = 0.0;
+                var balanceMs = 0.0;
                 using var db = coinStore.Open();
                 foreach (var hash in request.puzzleHashes)
                 {
@@ -149,12 +174,11 @@ namespace WalletServer.Controllers
                     }
                     infos.Add(new CoinRecordInfo(hash, coinRecords.Select(x => x.Record).ToArray(), balance.Amount, balance));
                 }
+                return new RecordsDbResult(
+                    new GetRecordsResponse(peak, infos.Where(_ => _.records.Length > 0).ToArray()),
+                    queueMs, pageMs, balanceMs);
             }
             finally { RecordsDatabaseGate.Release(); }
-
-            Response.Headers["Server-Timing"] = FormattableString.Invariant(
-                $"rpc;dur={rpcMs:F3},queue;dur={queueMs:F3},page;dur={pageMs:F3},balance;dur={balanceMs:F3},action;dur={timing.Elapsed.TotalMilliseconds:F3}");
-            return Ok(new GetRecordsResponse(peak, infos.Where(_ => _.records.Length > 0).ToArray()));
         }
 
         /// <summary>Read a complete or incremental coin snapshot in pages.</summary>
