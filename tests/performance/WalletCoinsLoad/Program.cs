@@ -134,9 +134,11 @@ var times = latencies.OrderBy(x => x).ToArray();
 var loads = coinLoad.OrderBy(x => x).ToArray();
 Console.WriteLine(JsonSerializer.Serialize(new
 {
-    mode, concurrency, seconds = Math.Round(deadline.Elapsed.TotalSeconds, 2),
+    mode, concurrency,
+    activeSeconds = Math.Round(Math.Min(seconds, deadline.Elapsed.TotalSeconds), 2),
+    drainedSeconds = Math.Round(deadline.Elapsed.TotalSeconds, 2),
     distinctRequests = requests.Count, total,
-    rps = Math.Round(total / deadline.Elapsed.TotalSeconds, 1),
+    offeredRps = Math.Round(total / Math.Min(seconds, deadline.Elapsed.TotalSeconds), 1),
     statuses = statuses.OrderBy(x => x.Key).ToDictionary(x => x.Key, x => x.Value),
     expectedStatus,
     latencyMs = new { p50 = Percentile(times, .5), p95 = Percentile(times, .95),
