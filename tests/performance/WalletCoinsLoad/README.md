@@ -12,6 +12,8 @@ Modes:
 - `addresses`: query up to 500 distinct real puzzle hashes sampled from the known large hint result. This measures concurrent cache misses and mixed small queries.
 - `ahead`: send a checkpoint ten blocks ahead of the initial peak. This measures `server_behind` handling and the shared ahead-height peak refresh.
 - `distinct`: read up to 100,000 distinct real puzzle hashes from the Chia SQLite database using a read-only connection, then send each hash only once. Mount the Chia database at `/chia/db/blockchain_v2_mainnet.sqlite`, or set `CHIA_DB_PATH`. The duration is an upper bound; the run ends early if all hashes have been queried. Restart the test API between runs to clear its process-local cache.
+- `records-small`: repeatedly query a real address sampled from the large hint through the legacy `/Wallet/records` route.
+- `records-large`: repeatedly query a known address with about 177,000 coin records through `/Wallet/records`, including `balanceInfo`. It uses a 60-second client timeout and sends a low-rate `/Wallet/coins` control probe during the measured interval to detect interference with other requests. Use no more than 32 workers for this mode.
 
 For a slow address, run `WalletCoinsLoad inspect <sqlite-path> <puzzle-hash>` to count matching records and confirm the lookup index used by SQLite.
 
