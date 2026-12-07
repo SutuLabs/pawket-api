@@ -21,10 +21,6 @@
     <ProjectReference Include="..\chia-dotnet\src\chia-dotnet\chia-dotnet.csproj" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(PublishAot)' == 'true'">
-    <TrimmerRootAssembly Include="chia-dotnet" />
-  </ItemGroup>
-
   <ItemGroup>
     <Content Include="..\tests\baseline\production-prices-2026-09-29.json" Link="price-seed.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

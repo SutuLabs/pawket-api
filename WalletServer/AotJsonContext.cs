@@ -24,6 +24,7 @@ using WalletServer.Helpers;
 [JsonSerializable(typeof(WalletController.GetNetworkInfoResponse))]
 [JsonSerializable(typeof(GetBlockResponse))]
 [JsonSerializable(typeof(MiscController.PriceResponse[]))]
+[JsonSerializable(typeof(OnlineCounter.PersistentData))]
 internal partial class AotJsonContext : JsonSerializerContext;
 
 [JsonSerializable(typeof(WalletController.CoinsCursor))]

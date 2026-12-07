@@ -1,7 +1,7 @@
 ﻿using System.Collections.Concurrent;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
-using Newtonsoft.Json;
+using System.Text.Json;
 using Prometheus;
 
 namespace WalletServer.Helpers;
@@ -96,7 +96,8 @@ public class OnlineCounter : IDisposable
 
         try
         {
-            var data = JsonConvert.DeserializeObject<PersistentData>(File.ReadAllText(CacheFilePath));
+            var data = JsonSerializer.Deserialize(File.ReadAllText(CacheFilePath),
+                AotJsonContext.Default.PersistentData);
             if (data != null)
             {
                 this.dictUsers = data.OnlineUsers ?? this.dictUsers;
@@ -128,7 +129,8 @@ public class OnlineCounter : IDisposable
             if (!fi.Directory.Exists) fi.Directory.Create();
             var data = new PersistentData(
                 this.dictUsers, this.dictDailyUsers, this.dictDailyIps, this.dictMonthlyUsers, this.dictMonthlyIps);
-            File.WriteAllText(fi.FullName, JsonConvert.SerializeObject(data));
+            File.WriteAllText(fi.FullName, JsonSerializer.Serialize(data,
+                AotJsonContext.Default.PersistentData));
         }
         catch (Exception ex)
         {
@@ -158,7 +160,7 @@ public class OnlineCounter : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private record PersistentData
+    internal record PersistentData
     (
          ConcurrentDictionary<string, DateTime>? OnlineUsers,
          ConcurrentDictionary<string, DateTime>? DailyUsers,
