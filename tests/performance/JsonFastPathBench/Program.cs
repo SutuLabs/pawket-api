@@ -73,7 +73,7 @@ ResponseOutput Project()
         amount.CopyTo(coinData[64..]);
         var id = SHA256.HashData(coinData[..(64 + amount.Length)]);
         var coin = new CoinOutput(input.ParentCoinInfo, input.PuzzleHash, input.Amount,
-            input.AmountHex, Convert.ToHexString(id), Convert.ToBase64String(id));
+            input.AmountHex, Convert.ToHexString(id), id);
         records[i] = new RecordOutput(coin, input.ConfirmedBlockIndex, input.SpentBlockIndex,
             input.Spent, input.Coinbase, input.Timestamp, input.DateTimestamp);
     }
@@ -131,7 +131,7 @@ internal sealed record PageOutput(string PuzzleHash, RecordOutput[] Records);
 internal sealed record RecordOutput(CoinOutput Coin, uint ConfirmedBlockIndex, uint SpentBlockIndex,
     bool Spent, bool Coinbase, ulong Timestamp, string DateTimestamp);
 internal sealed record CoinOutput(string ParentCoinInfo, string PuzzleHash, AmountOutput Amount,
-    string AmountHex, string Name, string CoinId);
+    string AmountHex, string Name, byte[] CoinId);
 internal sealed record AmountOutput(bool IsEven, bool IsOne, bool IsPowerOfTwo, bool IsZero, int Sign);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
