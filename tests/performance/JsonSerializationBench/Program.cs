@@ -65,6 +65,22 @@ Run("computed getters", () =>
         _ = item.DateTimestamp;
     }
 });
+Run("amountHex only", () =>
+{
+    foreach (var item in records) _ = item.Coin.AmountHex;
+});
+Run("name only", () =>
+{
+    foreach (var item in records) _ = item.Coin.Name;
+});
+Run("coinId only", () =>
+{
+    foreach (var item in records) _ = item.Coin.CoinId;
+});
+Run("dateTimestamp only", () =>
+{
+    foreach (var item in records) _ = item.DateTimestamp;
+});
 Run("serialize bytes", () => _ = JsonSerializer.SerializeToUtf8Bytes(response, typeInfo));
 Run("serialize stream", () =>
 {
