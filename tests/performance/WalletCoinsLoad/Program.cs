@@ -1,0 +1,114 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+const string largeHint = "0x82b7ad4c410fa706301cc4a1fc3cc0b34f1808813f8ab3a0e6774aed7b0f7131";
+if (args.Length != 4 || !new[] { "page", "addresses", "ahead" }.Contains(args[1])
+    || !int.TryParse(args[2], out var concurrency) || concurrency is < 1 or > 128
+    || !int.TryParse(args[3], out var seconds) || seconds is < 1 or > 120)
+{
+    Console.Error.WriteLine("Usage: WalletCoinsLoad <base-url> <page|addresses|ahead> <concurrency:1-128> <seconds:1-120>");
+    return 2;
+}
+
+using var client = new HttpClient(new SocketsHttpHandler
+{
+    MaxConnectionsPerServer = Math.Max(128, concurrency),
+    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+})
+{
+    BaseAddress = new Uri(args[0].TrimEnd('/') + "/"),
+    Timeout = TimeSpan.FromSeconds(15),
+};
+
+async Task<JsonDocument> InitialPage(object request)
+{
+    using var response = await client.PostAsJsonAsync("Wallet/coins", request);
+    response.EnsureSuccessStatusCode();
+    return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+}
+
+var mode = args[1];
+var requests = new List<object>();
+if (mode == "page")
+{
+    using var first = await InitialPage(new { puzzleHash = largeHint, matchBy = "hint", pageLength = 100 });
+    var cursor = first.RootElement.GetProperty("nextCursor").GetString()
+        ?? throw new InvalidOperationException("Large hint has no second page");
+    requests.Add(new { puzzleHash = largeHint, matchBy = "hint", pageLength = 100, cursor });
+}
+else if (mode == "ahead")
+{
+    using var first = await InitialPage(new { puzzleHash = largeHint });
+    var height = first.RootElement.GetProperty("snapshotHeight").GetUInt32();
+    requests.Add(new { puzzleHash = largeHint, height = height + 10,
+        headerHash = "0x" + new string('0', 64) });
+}
+else
+{
+    using var first = await InitialPage(new { puzzleHash = largeHint, matchBy = "hint", pageLength = 1000 });
+    var hashes = first.RootElement.GetProperty("coins").EnumerateArray()
+        .SelectMany(group => group.GetProperty("records").EnumerateArray()
+            .Select(record => record.GetProperty("coin").GetProperty("puzzleHash").GetString()!))
+        .Distinct(StringComparer.OrdinalIgnoreCase).Take(500).ToArray();
+    if (hashes.Length < 10) throw new InvalidOperationException($"Only {hashes.Length} distinct addresses found");
+    requests.AddRange(hashes.Select(hash => (object)new { puzzleHash = hash, pageLength = 100 }));
+}
+
+var latencies = new ConcurrentBag<double>();
+var statuses = new ConcurrentDictionary<string, int>();
+var coinLoad = new ConcurrentBag<double>();
+var expectedStatus = mode == "ahead" ? 409 : 200;
+var deadline = Stopwatch.StartNew();
+var total = 0;
+var workers = Enumerable.Range(0, concurrency).Select(async worker =>
+{
+    var index = worker;
+    while (deadline.Elapsed < TimeSpan.FromSeconds(seconds))
+    {
+        var request = requests[index % requests.Count];
+        index += concurrency;
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            using var response = await client.PostAsJsonAsync("Wallet/coins", request);
+            await response.Content.ReadAsByteArrayAsync();
+            timer.Stop();
+            latencies.Add(timer.Elapsed.TotalMilliseconds);
+            statuses.AddOrUpdate(((int)response.StatusCode).ToString(), 1, (_, count) => count + 1);
+            if (response.Headers.TryGetValues("Server-Timing", out var timing))
+            {
+                var item = timing.FirstOrDefault()?.Split(',').FirstOrDefault(x => x.TrimStart().StartsWith("coin-load;dur="));
+                if (item is not null && double.TryParse(item.Split('=')[1],
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value))
+                    coinLoad.Add(value);
+            }
+        }
+        catch (Exception ex)
+        {
+            statuses.AddOrUpdate(ex.GetType().Name, 1, (_, count) => count + 1);
+        }
+        Interlocked.Increment(ref total);
+    }
+}).ToArray();
+await Task.WhenAll(workers);
+
+static double Percentile(double[] sorted, double quantile) => sorted.Length == 0 ? double.NaN
+    : sorted[Math.Min(sorted.Length - 1, (int)Math.Ceiling(quantile * sorted.Length) - 1)];
+
+var times = latencies.OrderBy(x => x).ToArray();
+var loads = coinLoad.OrderBy(x => x).ToArray();
+Console.WriteLine(JsonSerializer.Serialize(new
+{
+    mode, concurrency, seconds = Math.Round(deadline.Elapsed.TotalSeconds, 2),
+    distinctRequests = requests.Count, total,
+    rps = Math.Round(total / deadline.Elapsed.TotalSeconds, 1),
+    statuses = statuses.OrderBy(x => x.Key).ToDictionary(x => x.Key, x => x.Value),
+    expectedStatus,
+    latencyMs = new { p50 = Percentile(times, .5), p95 = Percentile(times, .95),
+        p99 = Percentile(times, .99), max = times.LastOrDefault() },
+    coinLoadMs = new { p50 = Percentile(loads, .5), p95 = Percentile(loads, .95) },
+}));
+return statuses.Count == 1 && statuses.TryGetValue(expectedStatus.ToString(), out var successes)
+    && successes == total ? 0 : 1;
