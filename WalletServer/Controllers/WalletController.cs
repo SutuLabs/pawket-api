@@ -146,6 +146,8 @@ namespace WalletServer.Controllers
                 return BadRequest("Invalid request");
             if (request.puzzleHashes.Length > 300)
                 return BadRequest("Valid puzzle hash number per request is 300");
+            if (request.pageLength > 1000)
+                return BadRequest("Invalid page length");
             if (!ValidHeights(request.startHeight, request.endHeight)) return BadRequest("Invalid height range");
 
             var remoteIpAddress = this.HttpContext.GetRealIp();
