@@ -1,12 +1,48 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using WalletServer.Helpers;
+using chia.dotnet;
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Xunit;
 
 namespace WalletBackend.MigrationTests;
 
 public class CoinSyncQueryTests
 {
+    [Theory]
+    [InlineData(0UL)]
+    [InlineData(1UL)]
+    [InlineData(127UL)]
+    [InlineData(128UL)]
+    [InlineData(18446744073709551615UL)]
+    public void PrecomputedCoinRecordKeepsJsonShape(ulong amount)
+    {
+        var record = new CoinRecord
+        {
+            Coin = new Coin
+            {
+                ParentCoinInfo = "0x" + new string('a', 64),
+                PuzzleHash = "0x" + new string('b', 64),
+                Amount = new BigInteger(amount),
+            },
+            ConfirmedBlockIndex = 123,
+            SpentBlockIndex = 456,
+            Spent = true,
+            Coinbase = false,
+            Timestamp = 1792408832,
+        };
+        var row = new ChiaCoinStore.PageRow(record, 456, record.Coin.CoinId);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        };
+        var expected = JsonSerializer.SerializeToUtf8Bytes(record, options);
+        var actual = JsonSerializer.SerializeToUtf8Bytes(CoinRecordOutput.FromPageRow(row), options);
+        Assert.Equal(expected, actual);
+    }
+
     [Fact]
     public async Task ConcurrentRequestsBuildOneCoinSnapshot()
     {

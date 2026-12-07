@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using chia.dotnet;
-using WalletServer.Controllers;
 
 if (args.Length != 1)
 {
@@ -33,10 +32,10 @@ var records = group.GetProperty("records").EnumerateArray().Select(item =>
         Timestamp = item.GetProperty("timestamp").GetUInt64(),
     };
 }).ToArray();
-var response = new WalletController.GetCoinsResponse(
+var response = new GetCoinsResponse(
     root.GetProperty("snapshotHeight").GetUInt32(),
     root.GetProperty("snapshotHeaderHash").GetString()!,
-    [new WalletController.CoinPageInfo(group.GetProperty("puzzleHash").GetString()!, records)],
+    [new CoinPageInfo(group.GetProperty("puzzleHash").GetString()!, records)],
     root.GetProperty("nextCursor").GetString());
 var typeInfo = BenchJsonContext.Default.GetCoinsResponse;
 var baseline = JsonSerializer.SerializeToUtf8Bytes(response, typeInfo);
@@ -92,5 +91,9 @@ return 0;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(WalletController.GetCoinsResponse))]
+[JsonSerializable(typeof(GetCoinsResponse))]
 internal partial class BenchJsonContext : JsonSerializerContext;
+
+internal sealed record CoinPageInfo(string PuzzleHash, CoinRecord[] Records);
+internal sealed record GetCoinsResponse(uint SnapshotHeight, string SnapshotHeaderHash,
+    CoinPageInfo[] Coins, string? NextCursor);
