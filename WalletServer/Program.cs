@@ -19,7 +19,8 @@ builder.Services.AddControllers().AddJsonOptions(options =>
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
 #if DEBUG
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+    options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "WalletServer.xml")));
 #endif
 builder.Services.AddMemoryCache();
 builder.Services.AddCors(options =>
@@ -36,6 +37,7 @@ builder.Services.Configure<AppSettings>(builder.Configuration.GetSection(nameof(
 builder.Services.AddSingleton<FilePushLog>();
 builder.Services.AddSingleton<PriceCacheService>();
 builder.Services.AddSingleton<ChiaCoinStore>();
+builder.Services.AddSingleton<CoinSnapshotCache>();
 builder.Services.AddScoped<ChiaWalletData>();
 builder.Services.AddSingleton<OnlineCounter>();
 

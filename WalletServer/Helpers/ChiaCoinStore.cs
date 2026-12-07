@@ -44,6 +44,7 @@ public sealed class ChiaCoinStore
                     RequireColumns(db, "coin_record", "coin_name", "coin_parent", "puzzle_hash", "amount",
                         "confirmed_index", "spent_index", "coinbase", "timestamp");
                     RequireColumns(db, "hints", "coin_id", "hint");
+                    RequireColumns(db, "full_blocks", "header_hash", "height", "in_main_chain");
                     schemaChecked = true;
                 }
             }
@@ -65,6 +66,80 @@ public sealed class ChiaCoinStore
         while (reader.Read()) found.Add(reader.GetString(1));
         if (names.Any(name => !found.Contains(name)))
             throw new InvalidDataException($"Unsupported Chia database schema: {table}");
+    }
+
+    public record ChainPoint(uint Height, string HeaderHash);
+
+    public ChainPoint? GetMainChainPoint(SqliteConnection db, uint? height = null,
+        SqliteTransaction? transaction = null)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = height.HasValue
+            ? "SELECT height,header_hash FROM full_blocks WHERE height=$height AND in_main_chain=1 LIMIT 1"
+            : "SELECT height,header_hash FROM full_blocks WHERE in_main_chain=1 ORDER BY height DESC LIMIT 1";
+        if (height.HasValue) cmd.Parameters.AddWithValue("$height", (long)height.Value);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read()
+            ? new ChainPoint(checked((uint)reader.GetInt64(0)),
+                "0x" + Convert.ToHexString(reader.GetFieldValue<byte[]>(1)).ToLowerInvariant())
+            : null;
+    }
+
+    public PageRow[] GetCoinSnapshot(SqliteConnection db, string hash, string matchBy,
+        uint? afterHeight, uint snapshotHeight, SqliteTransaction? transaction = null)
+    {
+        // Union candidate IDs first, so each side can use its own hash index.
+        var source = matchBy switch
+        {
+            "puzzleHash" => "SELECT coin_name FROM coin_record WHERE puzzle_hash=$hash",
+            "hint" => "SELECT coin_id AS coin_name FROM hints WHERE hint=$hash",
+            "both" => "SELECT coin_name FROM coin_record WHERE puzzle_hash=$hash UNION SELECT coin_id FROM hints WHERE hint=$hash",
+            _ => throw new ArgumentOutOfRangeException(nameof(matchBy)),
+        };
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = $@"
+            WITH candidate AS ({source}), eligible AS (
+                SELECT c.coin_name,c.coin_parent,c.puzzle_hash,c.amount,c.confirmed_index,
+                    c.coinbase,c.timestamp,
+                    CASE WHEN c.spent_index=0 OR c.spent_index>$snapshot THEN 0
+                         ELSE c.spent_index END AS effective_spent
+                FROM candidate x JOIN coin_record c ON c.coin_name=x.coin_name
+                WHERE c.confirmed_index<=$snapshot
+            )
+            SELECT coin_name,coin_parent,puzzle_hash,amount,confirmed_index,effective_spent,
+                coinbase,timestamp,max(confirmed_index,effective_spent) AS sort_height
+            FROM eligible
+            WHERE $after IS NULL OR confirmed_index>$after OR effective_spent>$after
+            ORDER BY sort_height DESC,coin_name DESC";
+        cmd.Parameters.AddWithValue("$hash", Hex(hash));
+        cmd.Parameters.AddWithValue("$snapshot", (long)snapshotHeight);
+        cmd.Parameters.AddWithValue("$after", afterHeight.HasValue ? (object)(long)afterHeight.Value : DBNull.Value);
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<PageRow>();
+        while (reader.Read()) rows.Add(ReadPageRow(reader));
+        return rows.ToArray();
+    }
+
+    private static PageRow ReadPageRow(SqliteDataReader reader)
+    {
+        var id = reader.GetFieldValue<byte[]>(0);
+        var record = new CoinRecord
+        {
+            Coin = new Coin
+            {
+                ParentCoinInfo = "0x" + Convert.ToHexString(reader.GetFieldValue<byte[]>(1)).ToLowerInvariant(),
+                PuzzleHash = "0x" + Convert.ToHexString(reader.GetFieldValue<byte[]>(2)).ToLowerInvariant(),
+                Amount = ReadAmount(reader.GetFieldValue<byte[]>(3)),
+            },
+            ConfirmedBlockIndex = checked((uint)reader.GetInt64(4)),
+            SpentBlockIndex = checked((uint)reader.GetInt64(5)),
+            Spent = reader.GetInt64(5) != 0,
+            Coinbase = reader.GetInt64(6) != 0,
+            Timestamp = checked((ulong)reader.GetInt64(7)),
+        };
+        return new PageRow(record, reader.GetInt64(8), id);
     }
 
     public PageRow[] GetPage(SqliteConnection db, string hash, bool hint, bool includeSpent,

@@ -21,6 +21,7 @@ namespace WalletServer.Controllers
         private readonly IMemoryCache memoryCache;
         private readonly ChiaWalletData chiaData;
         private readonly ChiaCoinStore coinStore;
+        private readonly CoinSnapshotCache coinSnapshots;
         private readonly FilePushLog pushLogHelper;
         private readonly OnlineCounter onlineCounter;
         private readonly AppSettings appSettings;
@@ -42,6 +43,7 @@ namespace WalletServer.Controllers
             IMemoryCache memoryCache,
             ChiaWalletData chiaData,
             ChiaCoinStore coinStore,
+            CoinSnapshotCache coinSnapshots,
             FilePushLog pushLogHelper,
             OnlineCounter onlineCounter,
             IOptions<AppSettings> appSettings)
@@ -50,6 +52,7 @@ namespace WalletServer.Controllers
             this.memoryCache = memoryCache;
             this.chiaData = chiaData;
             this.coinStore = coinStore;
+            this.coinSnapshots = coinSnapshots;
             this.pushLogHelper = pushLogHelper;
             this.onlineCounter = onlineCounter;
             this.appSettings = appSettings.Value;
@@ -81,10 +84,9 @@ namespace WalletServer.Controllers
         public record CoinRecordInfo(string puzzleHash, CoinRecord[] records, long? balance, FullBalanceInfo? balanceInfo);
         public record GetCoinsRequest(
             string puzzleHash,
-            bool hint = false,
-            bool includeSpentCoins = false,
-            long? startHeight = null,
-            ulong? endHeight = null,
+            string matchBy = "puzzleHash",
+            uint? height = null,
+            string? headerHash = null,
             int pageLength = 100,
             string? cursor = null)
         {
@@ -92,10 +94,11 @@ namespace WalletServer.Controllers
             public Dictionary<string, JsonElement>? Extra { get; init; }
         }
         public record CoinPageInfo(string puzzleHash, CoinRecord[] records);
-        public record GetCoinsResponse(long peekHeight, CoinPageInfo[] coins, string? nextCursor);
-        private record RecordsCursor(string PuzzleHash, bool Hint, bool IncludeSpentCoins,
-            long? StartHeight, ulong? EndHeight, int PageLength, uint SnapshotHeight,
-            string BlockHash, long LastSortHeight, string LastCoinId);
+        public record GetCoinsResponse(uint snapshotHeight, string snapshotHeaderHash,
+            CoinPageInfo[] coins, string? nextCursor);
+        private record CoinsCursor(string PuzzleHash, string MatchBy, uint? Height,
+            string? HeaderHash, int PageLength, uint SnapshotHeight,
+            string SnapshotHeaderHash, int NextIndex);
 
         private const int MaxCoinCount = 100;
 
@@ -140,20 +143,42 @@ namespace WalletServer.Controllers
             return Ok(new GetRecordsResponse(peak, infos.Where(_ => _.records.Length > 0).ToArray()));
         }
 
+        /// <summary>Read a complete or incremental coin snapshot in pages.</summary>
+        /// <remarks>
+        /// Supply one previously observed (height, headerHash) pair to receive coins confirmed or
+        /// spent after that height. Omit both for a complete fetch. matchBy is puzzleHash, hint,
+        /// or both (a coin matching both appears once). pageLength defaults to 100, maximum 1000.
+        /// Follow nextCursor with unchanged request fields until it is absent. The response's
+        /// snapshotHeight and snapshotHeaderHash identify the completed snapshot.
+        ///
+        /// Client recovery: maintain your own short list of prior snapshot height/hash pairs.
+        /// On 409 height_hash_mismatch, try your next older pair; if none matches, fetch without
+        /// a pair. On 409 snapshot_mismatch during pagination, discard all unfinished pages and
+        /// retry from a saved pair. After all pages arrive, roll local coin state back to the
+        /// matched height (delete later confirmations, undo later spends), apply returned coin
+        /// states, and save the new snapshot in one local commit. A complete fetch replaces the
+        /// local result for this lookup. Never apply a partial page set.
+        /// </remarks>
+        /// <response code="200">A page of coin records and the fixed snapshot identifier.</response>
+        /// <response code="400">Invalid request or changed cursor parameters.</response>
+        /// <response code="409">height_hash_mismatch or snapshot_mismatch; no coins returned.</response>
         [HttpPost("coins")]
-        public async Task<ActionResult> GetCoins(GetCoinsRequest request)
+        [ProducesResponseType(typeof(GetCoinsResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        public ActionResult GetCoins(GetCoinsRequest request)
         {
             if (request is null || string.IsNullOrWhiteSpace(request.puzzleHash))
                 return BadRequest("Invalid request");
-            if (!ValidHeights(request.startHeight, request.endHeight)) return BadRequest("Invalid height range");
+            if (!IsValidHash(request.puzzleHash)
+                || (request.height.HasValue != (request.headerHash is not null))
+                || (request.headerHash is not null && !IsValidHash(request.headerHash))
+                || request.matchBy is not ("puzzleHash" or "hint" or "both")
+                || request.Extra?.Count > 0)
+                return BadRequest("Invalid request");
             if (request.pageLength is < 1 or > 1000) return BadRequest("Invalid page length");
 
-            var peak = checked((uint)await chiaData.GetPeakHeight());
-            if (HasDeprecatedFields(request.Extra))
-                return Ok(new GetCoinsResponse(peak, Array.Empty<CoinPageInfo>(), null));
-            if (!IsValidHash(request.puzzleHash)) return BadRequest("Invalid puzzle hash");
-
-            RecordsCursor? previous = null;
+            CoinsCursor? previous = null;
             if (request.cursor != null)
             {
                 if (request.cursor.Length > 4096) return BadRequest("Invalid cursor");
@@ -161,40 +186,54 @@ namespace WalletServer.Controllers
                 catch (Exception ex) when (ex is FormatException or JsonException)
                 { return BadRequest("Invalid cursor"); }
                 if (previous is null || !IsValidHash(previous.PuzzleHash)
-                    || !IsValidHash(previous.BlockHash) || !IsValidHash(previous.LastCoinId)
-                    || previous.LastSortHeight < 0 || previous.LastSortHeight > previous.SnapshotHeight
+                    || !IsValidHash(previous.SnapshotHeaderHash)
+                    || previous.NextIndex < 1
                     || !previous.PuzzleHash.Equals(request.puzzleHash, StringComparison.OrdinalIgnoreCase)
-                    || previous.Hint != request.hint || previous.IncludeSpentCoins != request.includeSpentCoins
-                    || previous.StartHeight != request.startHeight || previous.EndHeight != request.endHeight
-                    || previous.PageLength != request.pageLength || previous.SnapshotHeight > peak)
+                    || previous.MatchBy != request.matchBy || previous.Height != request.height
+                    || !string.Equals(previous.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase)
+                    || previous.PageLength != request.pageLength
+                    || (request.height.HasValue && request.height.Value > previous.SnapshotHeight))
                     return BadRequest("Invalid cursor");
             }
-            var snapshot = previous?.SnapshotHeight ?? peak;
-            var block = await client.GetBlockRecordByHeight(snapshot);
-            if (previous != null && !block.HeaderHash.Equals(previous.BlockHash, StringComparison.OrdinalIgnoreCase))
-                return Conflict("Chain changed; restart pagination");
 
             using var db = coinStore.Open();
-            byte[]? afterId;
-            try { afterId = previous is null ? null : Convert.FromHexString(previous.LastCoinId); }
-            catch (FormatException) { return BadRequest("Invalid cursor"); }
-            var rows = coinStore.GetPage(db, request.puzzleHash, request.hint, request.includeSpentCoins,
-                (uint?)request.startHeight, (uint?)request.endHeight, snapshot, 0, request.pageLength + 1,
-                previous?.LastSortHeight, afterId);
-            var page = rows.Take(request.pageLength).ToArray();
-            string? next = null;
-            if (rows.Length > request.pageLength)
+            using var transaction = db.BeginTransaction(deferred: true);
+            if (request.height.HasValue)
             {
-                var last = page[^1];
-                next = EncodeCursor(new RecordsCursor(request.puzzleHash, request.hint, request.includeSpentCoins,
-                    request.startHeight, request.endHeight, request.pageLength, snapshot, block.HeaderHash,
-                    last.SortHeight, Convert.ToHexString(last.CoinId)));
+                var anchor = coinStore.GetMainChainPoint(db, request.height, transaction);
+                if (!string.Equals(anchor?.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase))
+                    return Conflict(new { code = "height_hash_mismatch" });
+            }
+            var snapshot = previous is null
+                ? coinStore.GetMainChainPoint(db, transaction: transaction)
+                : coinStore.GetMainChainPoint(db, previous.SnapshotHeight, transaction);
+            if (snapshot is null) return Conflict(new { code = "snapshot_mismatch" });
+            if (previous is not null && !snapshot.HeaderHash.Equals(previous.SnapshotHeaderHash,
+                    StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { code = "snapshot_mismatch" });
+            if (request.height.HasValue && request.height.Value > snapshot.Height)
+                return BadRequest("Invalid height");
+
+            var key = $"{request.puzzleHash.ToLowerInvariant()}|{request.matchBy}|{request.height}|{request.headerHash?.ToLowerInvariant()}|{snapshot.Height}|{snapshot.HeaderHash}";
+            var rows = coinSnapshots.GetOrCreate(key, () => coinStore.GetCoinSnapshot(db,
+                request.puzzleHash, request.matchBy, request.height, snapshot.Height, transaction));
+            transaction.Commit();
+            var start = previous?.NextIndex ?? 0;
+            if (start > rows.Length) return BadRequest("Invalid cursor");
+            var end = Math.Min(rows.Length, checked(start + request.pageLength));
+            var page = rows.Skip(start).Take(end - start).ToArray();
+            string? next = null;
+            if (end < rows.Length)
+            {
+                next = EncodeCursor(new CoinsCursor(request.puzzleHash, request.matchBy,
+                    request.height, request.headerHash, request.pageLength, snapshot.Height,
+                    snapshot.HeaderHash, end));
             }
             var groups = page.Length == 0 ? Array.Empty<CoinPageInfo>() : new[]
             {
                 new CoinPageInfo(request.puzzleHash, page.Select(x => x.Record).ToArray()),
             };
-            return Ok(new GetCoinsResponse(snapshot, groups, next));
+            return Ok(new GetCoinsResponse(snapshot.Height, snapshot.HeaderHash, groups, next));
         }
 
         private static bool HasDeprecatedFields(Dictionary<string, JsonElement>? extra) =>
@@ -211,15 +250,15 @@ namespace WalletServer.Controllers
             return true;
         }
 
-        private static string EncodeCursor(RecordsCursor cursor) =>
+        private static string EncodeCursor(CoinsCursor cursor) =>
             Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(cursor)).TrimEnd('=')
                 .Replace('+', '-').Replace('/', '_');
 
-        private static RecordsCursor? DecodeCursor(string value)
+        private static CoinsCursor? DecodeCursor(string value)
         {
             var encoded = value.Replace('-', '+').Replace('_', '/');
             encoded = encoded.PadRight((encoded.Length + 3) / 4 * 4, '=');
-            return JsonSerializer.Deserialize<RecordsCursor>(Convert.FromBase64String(encoded));
+            return JsonSerializer.Deserialize<CoinsCursor>(Convert.FromBase64String(encoded));
         }
 
         public record PushTxRequest(SpendBundleReq? bundle);
