@@ -26,10 +26,10 @@ if (args.Length == 3 && args[0] == "inspect")
 
 const string largeHint = "0x82b7ad4c410fa706301cc4a1fc3cc0b34f1808813f8ab3a0e6774aed7b0f7131";
 if (args.Length != 4 || !new[] { "page", "addresses", "ahead", "distinct" }.Contains(args[1])
-    || !int.TryParse(args[2], out var concurrency) || concurrency is < 1 or > 128
+    || !int.TryParse(args[2], out var concurrency) || concurrency is < 1 or > 200
     || !int.TryParse(args[3], out var seconds) || seconds is < 1 or > 120)
 {
-    Console.Error.WriteLine("Usage: WalletCoinsLoad <base-url> <page|addresses|ahead|distinct> <concurrency:1-128> <seconds:1-120>");
+    Console.Error.WriteLine("Usage: WalletCoinsLoad <base-url> <page|addresses|ahead|distinct> <concurrency:1-200> <seconds:1-120>");
     return 2;
 }
 
