@@ -38,6 +38,7 @@ namespace WalletServer.Controllers
         private static readonly Counter RequestCoinSolutionCount = Metrics.CreateCounter("request_coin_solution_total", "Number of CoinSolution request.", refererLabels);
         private static readonly Counter RequestBlockCount = Metrics.CreateCounter("request_block_total", "Number of Block request.", refererLabels);
         private static readonly Counter RequestOfferUploadCount = Metrics.CreateCounter("request_offer_upload_total", "Number of offer upload request.", refererLabels);
+        private static readonly SemaphoreSlim RecordsDatabaseGate = new(2, 2);
 
         public WalletController(
             ILogger<WalletController> logger,
@@ -124,27 +125,34 @@ namespace WalletServer.Controllers
             var balances = new Dictionary<string, FullBalanceInfo>(StringComparer.OrdinalIgnoreCase);
             var pageMs = 0.0;
             var balanceMs = 0.0;
-            using var db = coinStore.Open();
-            foreach (var hash in request.puzzleHashes)
+            var queuedAt = timing.Elapsed.TotalMilliseconds;
+            await RecordsDatabaseGate.WaitAsync(HttpContext.RequestAborted);
+            var queueMs = timing.Elapsed.TotalMilliseconds - queuedAt;
+            try
             {
-                var queryStarted = timing.Elapsed.TotalMilliseconds;
-                var coinRecords = coinStore.GetPage(db, hash, request.hint, request.includeSpentCoins,
-                    (uint?)request.startHeight, (uint?)request.endHeight, checked((uint)peak),
-                    request.pageStart ?? 0, request.pageLength ?? 100);
-                pageMs += timing.Elapsed.TotalMilliseconds - queryStarted;
-                if (coinRecords.Length == 0) continue;
-                if (!balances.TryGetValue(hash, out var balance))
+                using var db = coinStore.Open();
+                foreach (var hash in request.puzzleHashes)
                 {
-                    queryStarted = timing.Elapsed.TotalMilliseconds;
-                    balance = coinStore.GetBalance(db, hash, checked((uint)peak));
-                    balanceMs += timing.Elapsed.TotalMilliseconds - queryStarted;
-                    balances.Add(hash, balance);
+                    var queryStarted = timing.Elapsed.TotalMilliseconds;
+                    var coinRecords = coinStore.GetPage(db, hash, request.hint, request.includeSpentCoins,
+                        (uint?)request.startHeight, (uint?)request.endHeight, checked((uint)peak),
+                        request.pageStart ?? 0, request.pageLength ?? 100);
+                    pageMs += timing.Elapsed.TotalMilliseconds - queryStarted;
+                    if (coinRecords.Length == 0) continue;
+                    if (!balances.TryGetValue(hash, out var balance))
+                    {
+                        queryStarted = timing.Elapsed.TotalMilliseconds;
+                        balance = coinStore.GetBalance(db, hash, checked((uint)peak));
+                        balanceMs += timing.Elapsed.TotalMilliseconds - queryStarted;
+                        balances.Add(hash, balance);
+                    }
+                    infos.Add(new CoinRecordInfo(hash, coinRecords.Select(x => x.Record).ToArray(), balance.Amount, balance));
                 }
-                infos.Add(new CoinRecordInfo(hash, coinRecords.Select(x => x.Record).ToArray(), balance.Amount, balance));
             }
+            finally { RecordsDatabaseGate.Release(); }
 
             Response.Headers["Server-Timing"] = FormattableString.Invariant(
-                $"rpc;dur={rpcMs:F3},page;dur={pageMs:F3},balance;dur={balanceMs:F3},action;dur={timing.Elapsed.TotalMilliseconds:F3}");
+                $"rpc;dur={rpcMs:F3},queue;dur={queueMs:F3},page;dur={pageMs:F3},balance;dur={balanceMs:F3},action;dur={timing.Elapsed.TotalMilliseconds:F3}");
             return Ok(new GetRecordsResponse(peak, infos.Where(_ => _.records.Length > 0).ToArray()));
         }
 
