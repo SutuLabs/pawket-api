@@ -499,7 +499,7 @@ namespace WalletServer.Controllers
                 throw new BadHttpRequestException("Failed to get coin.");
             }
 
-            return new GetParentPuzzleResponse(request.parentCoinId, parentCoin.Coin.Amount, parentCoin.Coin.ParentCoinInfo, spend.PuzzleReveal);
+            return new GetParentPuzzleResponse(request.parentCoinId, (ulong)parentCoin.Coin.Amount, parentCoin.Coin.ParentCoinInfo, spend.PuzzleReveal);
         }
 
         public record GetCoinSolutionRequest(
@@ -621,7 +621,7 @@ namespace WalletServer.Controllers
             {
                 var c = thisRecord.Coin;
                 return new CoinSpendReq(
-                    new CoinItemReq(c.Amount, c.ParentCoinInfo, c.PuzzleHash), string.Empty, string.Empty,
+                    new CoinItemReq((ulong)c.Amount, c.ParentCoinInfo, c.PuzzleHash), string.Empty, string.Empty,
                         thisRecord.ConfirmedBlockIndex, thisRecord.SpentBlockIndex, thisRecord.Timestamp);
             }
 
@@ -633,7 +633,7 @@ namespace WalletServer.Controllers
             }
 
             return new CoinSpendReq(
-                new CoinItemReq(cs.Coin.Amount, cs.Coin.ParentCoinInfo, cs.Coin.PuzzleHash), cs.PuzzleReveal, cs.Solution,
+                new CoinItemReq((ulong)cs.Coin.Amount, cs.Coin.ParentCoinInfo, cs.Coin.PuzzleHash), cs.PuzzleReveal, cs.Solution,
                     thisRecord.ConfirmedBlockIndex, thisRecord.SpentBlockIndex, thisRecord.Timestamp);
         }
 

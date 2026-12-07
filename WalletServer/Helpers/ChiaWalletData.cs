@@ -31,7 +31,7 @@ public sealed class ChiaWalletData : IDisposable
         if (record == null || !record.Spent) return Array.Empty<CoinPuzzleInfo>();
         var spend = await node.GetPuzzleAndSolution(coinId, record.SpentBlockIndex);
         if (string.IsNullOrEmpty(spend.PuzzleReveal)) return Array.Empty<CoinPuzzleInfo>();
-        return new[] { new CoinPuzzleInfo(coinId, record.Coin.Amount, record.Coin.ParentCoinInfo, spend.PuzzleReveal) };
+        return new[] { new CoinPuzzleInfo(coinId, (ulong)record.Coin.Amount, record.Coin.ParentCoinInfo, spend.PuzzleReveal) };
     }
 
     public async Task<CoinDetail[]> GetCoinDetails(string[] coinIds, uint? startHeight, uint? endHeight,
@@ -46,7 +46,7 @@ public sealed class ChiaWalletData : IDisposable
         {
             CoinSpend? spend = coin.Spent
                 ? await node.GetPuzzleAndSolution(ChiaCoinId.FromCoin(coin.Coin), coin.SpentBlockIndex) : null;
-            details.Add(new CoinDetail(coin.Coin.Amount, coin.ConfirmedBlockIndex, coin.SpentBlockIndex,
+            details.Add(new CoinDetail((ulong)coin.Coin.Amount, coin.ConfirmedBlockIndex, coin.SpentBlockIndex,
                 coin.Timestamp, coin.Coin.ParentCoinInfo, coin.Coin.PuzzleHash,
                 spend?.PuzzleReveal, spend?.Solution));
         }

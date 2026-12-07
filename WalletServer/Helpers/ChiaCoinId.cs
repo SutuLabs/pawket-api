@@ -13,7 +13,7 @@ internal static class ChiaCoinId
         var puzzle = Convert.FromHexString(coin.PuzzleHash.Unprefix0x());
         var amount = coin.Amount == 0
             ? Array.Empty<byte>()
-            : new BigInteger(coin.Amount).ToByteArray(isUnsigned: false, isBigEndian: true);
+            : coin.Amount.ToByteArray(isUnsigned: false, isBigEndian: true);
         var bytes = new byte[parent.Length + puzzle.Length + amount.Length];
         parent.CopyTo(bytes, 0);
         puzzle.CopyTo(bytes, parent.Length);
