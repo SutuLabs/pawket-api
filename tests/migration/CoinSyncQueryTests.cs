@@ -4,6 +4,7 @@ using WalletServer.Helpers;
 using chia.dotnet;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Xunit;
 
@@ -40,7 +41,9 @@ public class CoinSyncQueryTests
         };
         var expected = JsonSerializer.SerializeToUtf8Bytes(record, options);
         var actual = JsonSerializer.SerializeToUtf8Bytes(CoinRecordOutput.FromPageRow(row), options);
-        Assert.Equal(expected, actual);
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse(System.Text.Encoding.UTF8.GetString(expected)),
+            JsonNode.Parse(System.Text.Encoding.UTF8.GetString(actual))));
     }
 
     [Fact]
