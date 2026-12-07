@@ -13,4 +13,6 @@ Modes:
 - `ahead`: send a checkpoint ten blocks ahead of the initial peak. This measures `server_behind` handling and the shared ahead-height peak refresh.
 - `distinct`: read up to 100,000 distinct real puzzle hashes from the Chia SQLite database using a read-only connection, then send each hash only once. Mount the Chia database at `/chia/db/blockchain_v2_mainnet.sqlite`, or set `CHIA_DB_PATH`. The duration is an upper bound; the run ends early if all hashes have been queried. Restart the test API between runs to clear its process-local cache.
 
+For a slow address, run `WalletCoinsLoad inspect <sqlite-path> <puzzle-hash>` to count matching records and confirm the lookup index used by SQLite.
+
 Output is one JSON object with request count, status counts, throughput, latency percentiles, and `coin-load` timing when returned by the API. Run modes separately. Sample the API container's CPU and memory while the probe is active. The probe is a bounded capacity measurement, not a maximum throughput guarantee.
