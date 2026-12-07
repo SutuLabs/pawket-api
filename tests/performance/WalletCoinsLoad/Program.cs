@@ -55,20 +55,22 @@ else if (mode == "distinct")
 {
     var databasePath = Environment.GetEnvironmentVariable("CHIA_DB_PATH")
         ?? "/chia/db/blockchain_v2_mainnet.sqlite";
-    using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+    using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
     {
         DataSource = databasePath,
         Mode = SqliteOpenMode.ReadOnly,
-    }.ToString());
-    db.Open();
-    using var command = db.CreateCommand();
-    command.CommandText = "SELECT DISTINCT puzzle_hash FROM coin_record LIMIT 100000";
-    using var reader = command.ExecuteReader();
-    while (reader.Read())
+    }.ToString()))
     {
-        var hash = reader.GetFieldValue<byte[]>(0);
-        if (hash.Length == 32)
-            requests.Add(new { puzzleHash = "0x" + Convert.ToHexString(hash).ToLowerInvariant(), pageLength = 100 });
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT DISTINCT puzzle_hash FROM coin_record LIMIT 100000";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var hash = reader.GetFieldValue<byte[]>(0);
+            if (hash.Length == 32)
+                requests.Add(new { puzzleHash = "0x" + Convert.ToHexString(hash).ToLowerInvariant(), pageLength = 100 });
+        }
     }
     if (requests.Count < 1000)
         throw new InvalidOperationException($"Only {requests.Count} distinct puzzle hashes found");
