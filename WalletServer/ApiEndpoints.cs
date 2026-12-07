@@ -11,10 +11,13 @@ internal static class ApiEndpoints
         var wallet = app.MapGroup("/Wallet");
         wallet.MapPost("/records", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.RecordsRequestBody,
-                (h, body) => h.GetRecords(body.ToRequest())));
+                (h, body) => h.GetRecords(body.ToRequest())))
+            .Accepts<RecordsRequestBody>("application/json")
+            .Produces<WalletController.GetRecordsResponse>();
         wallet.MapPost("/coins", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.CoinsRequestBody,
                 (h, body) => Task.FromResult(h.GetCoins(body.ToRequest()))))
+            .Accepts<CoinsRequestBody>("application/json")
             .WithSummary("Read a complete or incremental coin snapshot in pages")
             .WithDescription("Supply one observed height and headerHash for an incremental query. " +
                 "Follow nextCursor with unchanged fields until absent; pageLength defaults to 100 and cannot exceed 1000. " +
@@ -26,19 +29,29 @@ internal static class ApiEndpoints
             .Produces<WalletController.CoinError>(409)
             .Produces(400);
         wallet.MapPost("/pushtx", (HttpContext context, WalletController handler) =>
-            Execute(context, handler, AotJsonContext.Default.PushTxRequest, (h, body) => h.PushTx(body)));
+            Execute(context, handler, AotJsonContext.Default.PushTxRequest, (h, body) => h.PushTx(body)))
+            .Accepts<WalletController.PushTxRequest>("application/json")
+            .Produces<WalletController.PushTxResult>();
         wallet.MapPost("/get-puzzle", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.GetParentPuzzleRequest,
-                (h, body) => h.GetParentPuzzle(body)));
+                (h, body) => h.GetParentPuzzle(body)))
+            .Accepts<WalletController.GetParentPuzzleRequest>("application/json")
+            .Produces<WalletController.GetParentPuzzleResponse>();
         wallet.MapPost("/get-coin-solution", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.GetCoinSolutionRequest,
-                (h, body) => h.GetCoinSolution(body)));
+                (h, body) => h.GetCoinSolution(body)))
+            .Accepts<WalletController.GetCoinSolutionRequest>("application/json")
+            .Produces<WalletController.GetCoinSolutionResponse>();
         wallet.MapPost("/get-block", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.GetBlockRequest,
-                (h, body) => h.GetBlock(body)));
+                (h, body) => h.GetBlock(body)))
+            .Accepts<WalletController.GetBlockRequest>("application/json")
+            .Produces<GetBlockResponse>();
         wallet.MapPost("/offers", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.UploadOfferRequest,
-                (h, body) => h.UploadOffer(body)));
+                (h, body) => h.UploadOffer(body)))
+            .Accepts<WalletController.UploadOfferRequest>("application/json")
+            .Produces(200);
         wallet.MapGet("/network", async (HttpContext context, WalletController handler) =>
         {
             SetContext(handler, context);
