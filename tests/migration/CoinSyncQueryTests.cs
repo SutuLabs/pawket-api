@@ -8,6 +8,22 @@ namespace WalletBackend.MigrationTests;
 public class CoinSyncQueryTests
 {
     [Fact]
+    public async Task ConcurrentRequestsBuildOneCoinSnapshot()
+    {
+        using var cache = new CoinSnapshotCache();
+        var builds = 0;
+        var tasks = Enumerable.Range(0, 16).Select(_ => Task.Run(() =>
+            cache.GetOrCreate("same-query", () =>
+            {
+                Interlocked.Increment(ref builds);
+                Thread.Sleep(50);
+                return Array.Empty<ChiaCoinStore.PageRow>();
+            }))).ToArray();
+        await Task.WhenAll(tasks);
+        Assert.Equal(1, builds);
+    }
+
+    [Fact]
     public void BothModeDeduplicatesAndIncludesLaterSpends()
     {
         var directory = Path.Combine(Path.GetTempPath(), "pawket-sync-" + Guid.NewGuid().ToString("N"));
