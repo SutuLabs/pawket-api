@@ -25,11 +25,11 @@ if (args.Length == 3 && args[0] == "inspect")
 }
 
 const string largeHint = "0x82b7ad4c410fa706301cc4a1fc3cc0b34f1808813f8ab3a0e6774aed7b0f7131";
-if (args.Length != 4 || !new[] { "page", "addresses", "ahead", "distinct" }.Contains(args[1])
+if (args.Length != 4 || !new[] { "page", "addresses", "ahead", "distinct", "records-large", "records-small" }.Contains(args[1])
     || !int.TryParse(args[2], out var concurrency) || concurrency is < 1 or > 200
     || !int.TryParse(args[3], out var seconds) || seconds is < 1 or > 120)
 {
-    Console.Error.WriteLine("Usage: WalletCoinsLoad <base-url> <page|addresses|ahead|distinct> <concurrency:1-200> <seconds:1-120>");
+    Console.Error.WriteLine("Usage: WalletCoinsLoad <base-url> <page|addresses|ahead|distinct|records-large|records-small> <concurrency:1-200> <seconds:1-120>");
     return 2;
 }
 
@@ -40,7 +40,7 @@ using var client = new HttpClient(new SocketsHttpHandler
 })
 {
     BaseAddress = new Uri(args[0].TrimEnd('/') + "/"),
-    Timeout = TimeSpan.FromSeconds(15),
+    Timeout = TimeSpan.FromSeconds(args[1] == "records-large" ? 60 : 15),
 };
 
 async Task<JsonDocument> InitialPage(object request)
@@ -95,6 +95,19 @@ else if (mode == "distinct")
     if (requests.Count < 1000)
         throw new InvalidOperationException($"Only {requests.Count} distinct puzzle hashes found");
 }
+else if (mode == "records-large")
+{
+    requests.Add(new { puzzleHashes = new[]
+        { "0x0001be99772fc31fc2beb6d999a23924c06a149f15b72b4372312a6463fb37da" },
+        includeSpentCoins = true, pageLength = 100 });
+}
+else if (mode == "records-small")
+{
+    using var first = await InitialPage(new { puzzleHash = largeHint, matchBy = "hint", pageLength = 1 });
+    var hash = first.RootElement.GetProperty("coins")[0].GetProperty("records")[0]
+        .GetProperty("coin").GetProperty("puzzleHash").GetString()!;
+    requests.Add(new { puzzleHashes = new[] { hash }, includeSpentCoins = true, pageLength = 100 });
+}
 else
 {
     using var first = await InitialPage(new { puzzleHash = largeHint, matchBy = "hint", pageLength = 1000 });
@@ -110,7 +123,10 @@ var latencies = new ConcurrentBag<double>();
 var statuses = new ConcurrentDictionary<string, int>();
 var failures = new ConcurrentBag<string>();
 var coinLoad = new ConcurrentBag<double>();
+var controlLatencies = new ConcurrentBag<double>();
+var controlStatuses = new ConcurrentDictionary<string, int>();
 var expectedStatus = mode == "ahead" ? 409 : 200;
+var endpoint = mode.StartsWith("records", StringComparison.Ordinal) ? "Wallet/records" : "Wallet/coins";
 var deadline = Stopwatch.StartNew();
 var total = 0;
 var nextDistinct = -1;
@@ -126,7 +142,7 @@ var workers = Enumerable.Range(0, concurrency).Select(async worker =>
         var timer = Stopwatch.StartNew();
         try
         {
-            using var response = await client.PostAsJsonAsync("Wallet/coins", request);
+            using var response = await client.PostAsJsonAsync(endpoint, request);
             await response.Content.ReadAsByteArrayAsync();
             timer.Stop();
             latencies.Add(timer.Elapsed.TotalMilliseconds);
@@ -147,13 +163,35 @@ var workers = Enumerable.Range(0, concurrency).Select(async worker =>
         Interlocked.Increment(ref total);
     }
 }).ToArray();
+var control = mode == "records-large" ? Task.Run(async () =>
+{
+    var probe = new { puzzleHash = "0x" + new string('f', 64) };
+    while (deadline.Elapsed < TimeSpan.FromSeconds(seconds))
+    {
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            using var response = await client.PostAsJsonAsync("Wallet/coins", probe);
+            await response.Content.ReadAsByteArrayAsync();
+            controlLatencies.Add(timer.Elapsed.TotalMilliseconds);
+            controlStatuses.AddOrUpdate(((int)response.StatusCode).ToString(), 1, (_, count) => count + 1);
+        }
+        catch (Exception ex)
+        {
+            controlStatuses.AddOrUpdate(ex.GetType().Name, 1, (_, count) => count + 1);
+        }
+        await Task.Delay(100);
+    }
+}) : Task.CompletedTask;
 await Task.WhenAll(workers);
+await control;
 
 static double Percentile(double[] sorted, double quantile) => sorted.Length == 0 ? 0
     : sorted[Math.Min(sorted.Length - 1, (int)Math.Ceiling(quantile * sorted.Length) - 1)];
 
 var times = latencies.OrderBy(x => x).ToArray();
 var loads = coinLoad.OrderBy(x => x).ToArray();
+var controls = controlLatencies.OrderBy(x => x).ToArray();
 Console.WriteLine(JsonSerializer.Serialize(new
 {
     mode, concurrency,
@@ -167,6 +205,13 @@ Console.WriteLine(JsonSerializer.Serialize(new
     latencyMs = new { p50 = Percentile(times, .5), p95 = Percentile(times, .95),
         p99 = Percentile(times, .99), max = times.LastOrDefault() },
     coinLoadMs = new { samples = loads.Length, p50 = Percentile(loads, .5), p95 = Percentile(loads, .95) },
+    control = new { samples = controls.Length,
+        statuses = controlStatuses.OrderBy(x => x.Key).ToDictionary(x => x.Key, x => x.Value),
+        p50Ms = Percentile(controls, .5), p95Ms = Percentile(controls, .95),
+        maxMs = controls.LastOrDefault() },
 }));
 return statuses.Count == 1 && statuses.TryGetValue(expectedStatus.ToString(), out var successes)
-    && successes == total ? 0 : 1;
+    && successes == total
+    && (mode != "records-large" || (controlStatuses.Count == 1
+        && controlStatuses.TryGetValue("200", out var controlSuccesses)
+        && controlSuccesses == controls.Length)) ? 0 : 1;
