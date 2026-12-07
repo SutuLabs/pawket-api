@@ -118,6 +118,8 @@ namespace WalletServer.Controllers
         }
         public record GetRecordsResponse(long peekHeight, CoinRecordInfo[] coins);
         public record CoinRecordInfo(string puzzleHash, CoinRecord[] records, long? balance, FullBalanceInfo? balanceInfo);
+        internal record RecordsCacheKey(long peak, string[] puzzleHashes, long? startHeight,
+            ulong? endHeight, long? pageStart, int? pageLength, bool includeSpentCoins, bool hint);
         public record GetCoinsRequest(
             string puzzleHash,
             string matchBy = "puzzleHash",
@@ -132,7 +134,8 @@ namespace WalletServer.Controllers
         public record CoinPageInfo(string puzzleHash, CoinRecord[] records);
         public record GetCoinsResponse(uint snapshotHeight, string snapshotHeaderHash,
             CoinPageInfo[] coins, string? nextCursor);
-        private record CoinsCursor(string PuzzleHash, string MatchBy, uint? Height,
+        public record CoinError(string code, uint? requestedHeight = null, uint? serverHeight = null);
+        internal record CoinsCursor(string PuzzleHash, string MatchBy, uint? Height,
             string? HeaderHash, int PageLength, uint SnapshotHeight,
             string SnapshotHeaderHash, int NextIndex);
 
@@ -163,13 +166,9 @@ namespace WalletServer.Controllers
             if (request.puzzleHashes.Any(hash => !IsValidHash(hash)))
                 return BadRequest("Invalid puzzle hash");
 
-            var key = JsonSerializer.Serialize(new
-            {
-                peak,
-                request.puzzleHashes,
+            var key = JsonSerializer.Serialize(new RecordsCacheKey(peak, request.puzzleHashes,
                 request.startHeight, request.endHeight, request.pageStart, request.pageLength,
-                request.includeSpentCoins, request.hint,
-            });
+                request.includeSpentCoins, request.hint), AotCursorJsonContext.Default.RecordsCacheKey);
             RecordsWork pending;
             while (true)
             {
@@ -294,24 +293,22 @@ namespace WalletServer.Controllers
             var snapshot = previous is null
                 ? chainPoints.GetLatest(coinStore, db, transaction, request.height)
                 : coinStore.GetMainChainPoint(db, previous.SnapshotHeight, transaction);
-            if (snapshot is null) return Conflict(new { code = "snapshot_mismatch" });
+            if (snapshot is null) return Conflict(new CoinError("snapshot_mismatch"));
             if (previous is not null && !snapshot.HeaderHash.Equals(previous.SnapshotHeaderHash,
                     StringComparison.OrdinalIgnoreCase))
-                return Conflict(new { code = "snapshot_mismatch" });
+                return Conflict(new CoinError("snapshot_mismatch"));
             if (request.height.HasValue && request.height.Value > snapshot.Height)
             {
                 var difference = (ulong)request.height.Value - snapshot.Height;
                 if (difference <= 10)
-                    return Conflict(new { code = "server_behind", requestedHeight = request.height.Value,
-                        serverHeight = snapshot.Height });
-                return BadRequest(new { code = "invalid_height", requestedHeight = request.height.Value,
-                    serverHeight = snapshot.Height });
+                    return Conflict(new CoinError("server_behind", request.height.Value, snapshot.Height));
+                return BadRequest(new CoinError("invalid_height", request.height.Value, snapshot.Height));
             }
             if (request.height.HasValue)
             {
                 var anchor = coinStore.GetMainChainPoint(db, request.height, transaction);
                 if (!string.Equals(anchor?.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase))
-                    return Conflict(new { code = "height_hash_mismatch" });
+                    return Conflict(new CoinError("height_hash_mismatch"));
             }
 
             var chainCheckMs = timer.Elapsed.TotalMilliseconds - dbOpenMs;
@@ -361,17 +358,18 @@ namespace WalletServer.Controllers
         }
 
         private static string EncodeCursor(CoinsCursor cursor) =>
-            Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(cursor)).TrimEnd('=')
+            Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(cursor, AotCursorJsonContext.Default.CoinsCursor)).TrimEnd('=')
                 .Replace('+', '-').Replace('/', '_');
 
         private static CoinsCursor? DecodeCursor(string value)
         {
             var encoded = value.Replace('-', '+').Replace('_', '/');
             encoded = encoded.PadRight((encoded.Length + 3) / 4 * 4, '=');
-            return JsonSerializer.Deserialize<CoinsCursor>(Convert.FromBase64String(encoded));
+            return JsonSerializer.Deserialize(Convert.FromBase64String(encoded), AotCursorJsonContext.Default.CoinsCursor);
         }
 
         public record PushTxRequest(SpendBundleReq? bundle);
+        public record PushTxResult(bool success, string? error = null);
         public record SpendBundleReq
         (
             [property: JsonPropertyName("aggregated_signature")] string AggregatedSignature,
@@ -429,11 +427,7 @@ namespace WalletServer.Controllers
 
                 if (!result)
                 {
-                    this.logger.LogWarning($@"[{DateTime.UtcNow.ToShortTimeString()}]push tx failed
-============
-{JsonSerializer.Serialize(result)}
-============
-{JsonSerializer.Serialize(bundle)}");
+                    this.logger.LogWarning("push tx failed: {Result}", result);
                     status = 2;
                 }
                 else
@@ -442,14 +436,14 @@ namespace WalletServer.Controllers
                     status = 1;
                 }
 
-                return Ok(new { success = result });
+                return Ok(new PushTxResult(result));
             }
             catch (ResponseException re)
             {
                 this.logger.LogWarning($"[{DateTime.UtcNow.ToShortTimeString()}]push tx failed: {(re.InnerException is null ? re.Message : re.InnerException.Message)}");
                 status = 3;
                 error = re.Message == "{\"status\":\"PENDING\",\"success\":true}" ? "error PENDING" : re.Message;
-                return BadRequest(new { success = false, error = error });
+                return BadRequest(new PushTxResult(false, error));
             }
             finally
             {
@@ -578,7 +572,8 @@ namespace WalletServer.Controllers
             RequestOfferUploadCount.WithLabels(this.HttpContext.GetReferer(logger)).Inc();
 
             using var client = new HttpClient();
-            var resp = await client.PostAsJsonAsync(this.appSettings.Network.OfferUploadTarget, request);
+            var resp = await client.PostAsJsonAsync(this.appSettings.Network.OfferUploadTarget,
+                request, AotJsonContext.Default.UploadOfferRequest);
             if (resp.IsSuccessStatusCode)
             {
                 return Ok();
@@ -589,7 +584,7 @@ namespace WalletServer.Controllers
                 var content = await sr.ReadToEndAsync();
                 try
                 {
-                    var err = JsonSerializer.Deserialize<DexieErrorResponse>(content);
+                    var err = JsonSerializer.Deserialize(content, AotJsonContext.Default.DexieErrorResponse);
                     this.logger.LogWarning($"failed to push to dexie, response: {content}");
                     var code = resp.StatusCode == HttpStatusCode.BadRequest
                         ? HttpStatusCode.BadRequest

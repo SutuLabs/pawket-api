@@ -28,19 +28,12 @@ public sealed class FilePushLog
     public async Task AppendAsync(WalletController.SpendBundleReq bundle, string ip, string? txid,
         int status, DateTime time, string? error)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(bundle);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(bundle, AotJsonContext.Default.SpendBundleReq);
         using var compressed = new MemoryStream();
         using (var gzip = new GZipStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
             await gzip.WriteAsync(bytes);
-        var line = JsonSerializer.Serialize(new
-        {
-            time,
-            ip,
-            txid,
-            status,
-            error,
-            bundleGzipBase64 = Convert.ToBase64String(compressed.ToArray()),
-        }) + "\n";
+        var line = JsonSerializer.Serialize(new PushLogLine(time, ip, txid, status, error,
+            Convert.ToBase64String(compressed.ToArray())), AotCursorJsonContext.Default.PushLogLine) + "\n";
 
         await writeGate.WaitAsync();
         try
@@ -60,6 +53,9 @@ public sealed class FilePushLog
             writeGate.Release();
         }
     }
+
+    internal record PushLogLine(DateTime time, string ip, string? txid, int status,
+        string? error, string bundleGzipBase64);
 
     private void Rotate()
     {

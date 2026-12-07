@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Prometheus;
 using System.Text.Json.Serialization;
+using WalletServer.Controllers;
 using WalletServer.Helpers;
 using chia.dotnet;
 using Microsoft.Extensions.Options;
@@ -13,10 +14,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 
-builder.Services.AddControllers().AddJsonOptions(options =>
-{
-    options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
-});
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AotJsonContext.Default));
+builder.Services.AddTransient<WalletController>();
+builder.Services.AddTransient<MiscController>();
 
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
@@ -76,7 +77,7 @@ if (app.Environment.IsDevelopment())
 app.UseAuthorization();
 app.UseCors();
 
-app.MapControllers();
+ApiEndpoints.Map(app);
 app.UseHttpMetrics();
 
 app.UseResponseCompression();

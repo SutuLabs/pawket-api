@@ -160,8 +160,8 @@ public sealed class PriceCacheService : IDisposable
     private async Task<MiscController.PriceResponse[]> FetchJsonFeedAsync(string url)
     {
         var json = await http.GetStringAsync(url);
-        return JsonSerializer.Deserialize<MiscController.PriceResponse[]>(json,
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? Array.Empty<MiscController.PriceResponse>();
+        return JsonSerializer.Deserialize(json, AotJsonContext.Default.PriceResponseArray)
+            ?? Array.Empty<MiscController.PriceResponse>();
     }
 
     private async Task<MiscController.PriceResponse[]> FetchCoinbaseAsync()
@@ -209,8 +209,8 @@ public sealed class PriceCacheService : IDisposable
         if ((long)count.ExecuteScalar()! != 0) return;
         var file = Path.Combine(AppContext.BaseDirectory, "price-seed.json");
         if (!File.Exists(file)) return;
-        var prices = JsonSerializer.Deserialize<MiscController.PriceResponse[]>(File.ReadAllText(file),
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? Array.Empty<MiscController.PriceResponse>();
+        var prices = JsonSerializer.Deserialize(File.ReadAllText(file), AotJsonContext.Default.PriceResponseArray)
+            ?? Array.Empty<MiscController.PriceResponse>();
         using var tx = db.BeginTransaction();
         foreach (var price in prices)
         {
