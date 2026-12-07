@@ -41,8 +41,44 @@ namespace WalletServer.Controllers
         private static readonly Counter RequestOfferUploadCount = Metrics.CreateCounter("request_offer_upload_total", "Number of offer upload request.", refererLabels);
         private static readonly SemaphoreSlim RecordsDatabaseGate = new(
             Math.Max(4, Environment.ProcessorCount * 2));
-        private static readonly ConcurrentDictionary<string, Lazy<Task<RecordsDbResult>>> RecordsInFlight = new();
+        private static readonly ConcurrentDictionary<string, RecordsWork> RecordsInFlight = new();
         private record RecordsDbResult(GetRecordsResponse Response, double QueueMs, double PageMs, double BalanceMs);
+        private sealed class RecordsWork
+        {
+            private readonly object gate = new();
+            private int clients;
+            private bool closed;
+            public readonly CancellationTokenSource Cancellation = new();
+            public readonly Lazy<Task<RecordsDbResult>> Task;
+
+            public RecordsWork(Func<RecordsWork, Task<RecordsDbResult>> run) =>
+                Task = new Lazy<Task<RecordsDbResult>>(() => run(this), LazyThreadSafetyMode.ExecutionAndPublication);
+
+            public bool TryJoin()
+            {
+                lock (gate)
+                {
+                    if (closed) return false;
+                    clients++;
+                    return true;
+                }
+            }
+
+            public bool Leave()
+            {
+                lock (gate)
+                {
+                    if (--clients != 0) return false;
+                    closed = true;
+                }
+                Cancellation.Cancel();
+                return true;
+            }
+        }
+
+        private static void RemoveRecordsWork(string key, RecordsWork work) =>
+            ((ICollection<KeyValuePair<string, RecordsWork>>)RecordsInFlight)
+                .Remove(new KeyValuePair<string, RecordsWork>(key, work));
 
         public WalletController(
             ILogger<WalletController> logger,
@@ -132,23 +168,36 @@ namespace WalletServer.Controllers
                 request.startHeight, request.endHeight, request.pageStart, request.pageLength,
                 request.includeSpentCoins, request.hint,
             });
-            var pending = RecordsInFlight.GetOrAdd(key, cacheKey => new Lazy<Task<RecordsDbResult>>(
-                () => Task.Run(async () =>
+            RecordsWork pending;
+            while (true)
+            {
+                pending = RecordsInFlight.GetOrAdd(key, cacheKey => new RecordsWork(work => Task.Run(async () =>
                 {
-                    try { return await QueryRecords(request, peak); }
-                    finally { RecordsInFlight.TryRemove(cacheKey, out _); }
-                }), LazyThreadSafetyMode.ExecutionAndPublication));
-            var result = await pending.Value.WaitAsync(HttpContext.RequestAborted);
-            Response.Headers["Server-Timing"] = FormattableString.Invariant(
-                $"rpc;dur={rpcMs:F3},queue;dur={result.QueueMs:F3},page;dur={result.PageMs:F3},balance;dur={result.BalanceMs:F3},action;dur={timing.Elapsed.TotalMilliseconds:F3}");
-            return Ok(result.Response);
+                    try { return await QueryRecords(request, peak, work.Cancellation.Token); }
+                    finally { RemoveRecordsWork(cacheKey, work); }
+                })));
+                if (pending.TryJoin()) break;
+                RemoveRecordsWork(key, pending);
+            }
+            try
+            {
+                var result = await pending.Task.Value.WaitAsync(HttpContext.RequestAborted);
+                Response.Headers["Server-Timing"] = FormattableString.Invariant(
+                    $"rpc;dur={rpcMs:F3},queue;dur={result.QueueMs:F3},page;dur={result.PageMs:F3},balance;dur={result.BalanceMs:F3},action;dur={timing.Elapsed.TotalMilliseconds:F3}");
+                return Ok(result.Response);
+            }
+            finally
+            {
+                if (pending.Leave()) RemoveRecordsWork(key, pending);
+            }
         }
 
-        private async Task<RecordsDbResult> QueryRecords(GetRecordsRequest request, long peak)
+        private async Task<RecordsDbResult> QueryRecords(GetRecordsRequest request, long peak,
+            CancellationToken cancellationToken)
         {
             var timing = Stopwatch.StartNew();
             var queuedAt = timing.Elapsed.TotalMilliseconds;
-            await RecordsDatabaseGate.WaitAsync();
+            await RecordsDatabaseGate.WaitAsync(cancellationToken);
             var queueMs = timing.Elapsed.TotalMilliseconds - queuedAt;
             try
             {
@@ -162,13 +211,14 @@ namespace WalletServer.Controllers
                     var queryStarted = timing.Elapsed.TotalMilliseconds;
                     var coinRecords = coinStore.GetPage(db, hash, request.hint, request.includeSpentCoins,
                         (uint?)request.startHeight, (uint?)request.endHeight, checked((uint)peak),
-                        request.pageStart ?? 0, request.pageLength ?? 100);
+                        request.pageStart ?? 0, request.pageLength ?? 100,
+                        cancellationToken: cancellationToken);
                     pageMs += timing.Elapsed.TotalMilliseconds - queryStarted;
                     if (coinRecords.Length == 0) continue;
                     if (!balances.TryGetValue(hash, out var balance))
                     {
                         queryStarted = timing.Elapsed.TotalMilliseconds;
-                        balance = coinStore.GetBalance(db, hash, checked((uint)peak));
+                        balance = coinStore.GetBalance(db, hash, checked((uint)peak), cancellationToken);
                         balanceMs += timing.Elapsed.TotalMilliseconds - queryStarted;
                         balances.Add(hash, balance);
                     }

@@ -144,7 +144,8 @@ public sealed class ChiaCoinStore
 
     public PageRow[] GetPage(SqliteConnection db, string hash, bool hint, bool includeSpent,
         uint? startHeight, uint? endHeight, uint snapshotHeight, long offset, int limit,
-        long? afterHeight = null, byte[]? afterCoinId = null)
+        long? afterHeight = null, byte[]? afterCoinId = null,
+        CancellationToken cancellationToken = default)
     {
         var from = hint
             ? "hints h JOIN coin_record c ON c.coin_name=h.coin_id"
@@ -178,10 +179,12 @@ public sealed class ChiaCoinStore
         cmd.Parameters.AddWithValue("$afterCoinId", afterCoinId is null ? DBNull.Value : afterCoinId);
         cmd.Parameters.AddWithValue("$limit", Math.Max(0, limit));
         cmd.Parameters.AddWithValue("$offset", Math.Max(0, offset));
+        cancellationToken.ThrowIfCancellationRequested();
         using var reader = cmd.ExecuteReader();
         var result = new List<PageRow>();
         while (reader.Read())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var id = reader.GetFieldValue<byte[]>(0);
             var record = new CoinRecord
             {
@@ -202,17 +205,20 @@ public sealed class ChiaCoinStore
         return result.ToArray();
     }
 
-    public FullBalanceInfo GetBalance(SqliteConnection db, string puzzleHash, uint snapshotHeight)
+    public FullBalanceInfo GetBalance(SqliteConnection db, string puzzleHash, uint snapshotHeight,
+        CancellationToken cancellationToken = default)
     {
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT amount,spent_index FROM coin_record WHERE puzzle_hash=$hash AND confirmed_index<=$snapshot";
         cmd.Parameters.AddWithValue("$hash", Hex(puzzleHash));
         cmd.Parameters.AddWithValue("$snapshot", (long)snapshotHeight);
+        cancellationToken.ThrowIfCancellationRequested();
         using var reader = cmd.ExecuteReader();
         long unspent = 0, spent = 0;
         int unspentCount = 0, spentCount = 0;
         while (reader.Read())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var amount = ReadAmount(reader.GetFieldValue<byte[]>(0));
             if (amount == 0) continue;
             var spentHeight = reader.GetInt64(1);
