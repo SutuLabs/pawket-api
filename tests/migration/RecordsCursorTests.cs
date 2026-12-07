@@ -65,15 +65,15 @@ public class RecordsCursorTests
         {
             using var response = await Client.PostAsJsonAsync("Wallet/coins", new
             {
-                puzzleHash = LargeHint, hint = true, includeSpentCoins = true,
-                pageLength = 1000, cursor,
+                puzzleHash = LargeHint, matchBy = "hint", pageLength = 1000, cursor,
             });
             var payload = await response.Content.ReadAsStringAsync();
             Assert.True(response.IsSuccessStatusCode, $"page {pages}: {(int)response.StatusCode} {payload}");
             using var body = JsonDocument.Parse(payload);
-            var height = body.RootElement.GetProperty("peekHeight").GetInt64();
+            var height = body.RootElement.GetProperty("snapshotHeight").GetInt64();
             snapshot ??= height;
             Assert.Equal(snapshot, height);
+            Assert.StartsWith("0x", body.RootElement.GetProperty("snapshotHeaderHash").GetString());
             foreach (var group in body.RootElement.GetProperty("coins").EnumerateArray())
             {
                 Assert.Equal(LargeHint, group.GetProperty("puzzleHash").GetString());
@@ -98,31 +98,49 @@ public class RecordsCursorTests
     {
         using var first = await Client.PostAsJsonAsync("Wallet/coins", new
         {
-            puzzleHash = LargeHint, hint = true, includeSpentCoins = true, pageLength = 1,
+            puzzleHash = LargeHint, matchBy = "hint", pageLength = 1,
         });
         Assert.True(first.IsSuccessStatusCode);
         using var body = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
         var cursor = body.RootElement.GetProperty("nextCursor").GetString();
         using var changed = await Client.PostAsJsonAsync("Wallet/coins", new
         {
-            puzzleHash = LargeHint, hint = false, includeSpentCoins = true, pageLength = 1, cursor,
+            puzzleHash = LargeHint, matchBy = "puzzleHash", pageLength = 1, cursor,
         });
         Assert.Equal(400, (int)changed.StatusCode);
     }
 
     [Fact]
-    public async Task CursorHonorsConfirmationHeightFilter()
+    public async Task MatchingHeightReturnsOnlyLaterChanges()
     {
+        using var baseResponse = await Client.PostAsJsonAsync("Wallet/coins", new
+        {
+            puzzleHash = LargeHint, matchBy = "hint", pageLength = 100,
+        });
+        Assert.True(baseResponse.IsSuccessStatusCode);
+        using var baseBody = JsonDocument.Parse(await baseResponse.Content.ReadAsStringAsync());
+        var height = baseBody.RootElement.GetProperty("snapshotHeight").GetUInt32();
+        var headerHash = baseBody.RootElement.GetProperty("snapshotHeaderHash").GetString();
         using var response = await Client.PostAsJsonAsync("Wallet/coins", new
         {
-            puzzleHash = LargeHint, hint = true, includeSpentCoins = true,
-            startHeight = 9000688, endHeight = 9000689, pageLength = 1000,
+            puzzleHash = LargeHint, matchBy = "hint", height, headerHash, pageLength = 100,
         });
         Assert.True(response.IsSuccessStatusCode);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var records = body.RootElement.GetProperty("coins").EnumerateArray()
-            .SelectMany(g => g.GetProperty("records").EnumerateArray()).ToArray();
-        Assert.NotEmpty(records);
-        Assert.All(records, r => Assert.Equal(9000688U, r.GetProperty("confirmedBlockIndex").GetUInt32()));
+        Assert.Equal(height, body.RootElement.GetProperty("snapshotHeight").GetUInt32());
+        Assert.Empty(body.RootElement.GetProperty("coins").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task WrongHeightHashReturnsConflict()
+    {
+        using var response = await Client.PostAsJsonAsync("Wallet/coins", new
+        {
+            puzzleHash = LargeHint, matchBy = "hint", height = 9000000,
+            headerHash = "0x" + new string('0', 64),
+        });
+        Assert.Equal(409, (int)response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("height_hash_mismatch", body.RootElement.GetProperty("code").GetString());
     }
 }
