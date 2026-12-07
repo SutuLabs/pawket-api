@@ -74,7 +74,6 @@ if (app.Environment.IsDevelopment())
 #endif
 
 // Configure the HTTP request pipeline.
-app.UseAuthorization();
 app.UseCors();
 
 ApiEndpoints.Map(app);
