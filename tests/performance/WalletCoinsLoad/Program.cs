@@ -88,6 +88,7 @@ else
 
 var latencies = new ConcurrentBag<double>();
 var statuses = new ConcurrentDictionary<string, int>();
+var failures = new ConcurrentBag<string>();
 var coinLoad = new ConcurrentBag<double>();
 var expectedStatus = mode == "ahead" ? 409 : 200;
 var deadline = Stopwatch.StartNew();
@@ -121,6 +122,7 @@ var workers = Enumerable.Range(0, concurrency).Select(async worker =>
         catch (Exception ex)
         {
             statuses.AddOrUpdate(ex.GetType().Name, 1, (_, count) => count + 1);
+            failures.Add($"index={requestIndex} request={request} error={ex.GetType().Name}: {ex.Message}");
         }
         Interlocked.Increment(ref total);
     }
@@ -140,6 +142,7 @@ Console.WriteLine(JsonSerializer.Serialize(new
     distinctRequests = requests.Count, total,
     offeredRps = Math.Round(total / Math.Min(seconds, deadline.Elapsed.TotalSeconds), 1),
     statuses = statuses.OrderBy(x => x.Key).ToDictionary(x => x.Key, x => x.Value),
+    failures = failures.Take(10).ToArray(),
     expectedStatus,
     latencyMs = new { p50 = Percentile(times, .5), p95 = Percentile(times, .95),
         p99 = Percentile(times, .99), max = times.LastOrDefault() },
