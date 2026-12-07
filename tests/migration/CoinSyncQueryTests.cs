@@ -24,6 +24,55 @@ public class CoinSyncQueryTests
     }
 
     [Fact]
+    public async Task AheadPeakRefreshEventuallySeesNewBlock()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "pawket-peak-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "chia.sqlite");
+        try
+        {
+            using (var setup = new SqliteConnection($"Data Source={path}"))
+            {
+                setup.Open();
+                using var cmd = setup.CreateCommand();
+                cmd.CommandText = @"
+                    CREATE TABLE database_version(version INTEGER);
+                    INSERT INTO database_version VALUES(2);
+                    CREATE TABLE coin_record(coin_name BLOB, coin_parent BLOB, puzzle_hash BLOB,
+                        amount BLOB, confirmed_index INTEGER, spent_index INTEGER,
+                        coinbase INTEGER, timestamp INTEGER);
+                    CREATE TABLE hints(coin_id BLOB, hint BLOB);
+                    CREATE TABLE full_blocks(header_hash BLOB PRIMARY KEY, height INTEGER, in_main_chain INTEGER);
+                    INSERT INTO full_blocks VALUES(zeroblob(32), 10, 1);";
+                cmd.ExecuteNonQuery();
+            }
+
+            var store = new ChiaCoinStore(Options.Create(new AppSettings { ChiaDbPath = path }));
+            var cache = new ChainPointCache();
+            using (var db = store.Open())
+            using (var tx = db.BeginTransaction(deferred: true))
+                Assert.Equal(10U, cache.GetLatest(store, db, tx)!.Height);
+            using (var db = store.Open())
+            using (var tx = db.BeginTransaction(deferred: true))
+                Assert.Equal(10U, cache.GetLatest(store, db, tx, 11)!.Height);
+
+            using (var update = new SqliteConnection($"Data Source={path}"))
+            {
+                update.Open();
+                using var cmd = update.CreateCommand();
+                cmd.CommandText = "INSERT INTO full_blocks VALUES(x'0100000000000000000000000000000000000000000000000000000000000000',11,1)";
+                cmd.ExecuteNonQuery();
+            }
+
+            await Task.Delay(150);
+            using (var db = store.Open())
+            using (var tx = db.BeginTransaction(deferred: true))
+                Assert.Equal(11U, cache.GetLatest(store, db, tx, 11)!.Height);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void BothModeDeduplicatesAndIncludesLaterSpends()
     {
         var directory = Path.Combine(Path.GetTempPath(), "pawket-sync-" + Guid.NewGuid().ToString("N"));

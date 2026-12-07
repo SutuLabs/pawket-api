@@ -197,12 +197,8 @@ namespace WalletServer.Controllers
             var dbOpenMs = timer.Elapsed.TotalMilliseconds;
             using var transaction = db.BeginTransaction(deferred: true);
             var snapshot = previous is null
-                ? chainPoints.GetLatest(coinStore, db, transaction)
+                ? chainPoints.GetLatest(coinStore, db, transaction, request.height)
                 : coinStore.GetMainChainPoint(db, previous.SnapshotHeight, transaction);
-            // A cached peak can lag a newly committed block for up to one second.
-            // Confirm the actual peak before telling an ahead client to wait.
-            if (previous is null && snapshot is not null && request.height > snapshot.Height)
-                snapshot = coinStore.GetMainChainPoint(db, transaction: transaction);
             if (snapshot is null) return Conflict(new { code = "snapshot_mismatch" });
             if (previous is not null && !snapshot.HeaderHash.Equals(previous.SnapshotHeaderHash,
                     StringComparison.OrdinalIgnoreCase))
