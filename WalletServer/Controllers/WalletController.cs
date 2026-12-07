@@ -100,6 +100,7 @@ namespace WalletServer.Controllers
         [HttpPost("records")]
         public async Task<ActionResult> GetRecords(GetRecordsRequest request)
         {
+            var timing = Stopwatch.StartNew();
             if (request is null || request.puzzleHashes is null || request.puzzleHashes.Length == 0)
                 return BadRequest("Invalid request");
             if (request.puzzleHashes.Length > 300)
@@ -113,6 +114,7 @@ namespace WalletServer.Controllers
 
             RequestRecordCount.WithLabels(this.HttpContext.GetReferer(logger)).Inc();
             var peak = await this.chiaData.GetPeakHeight();
+            var rpcMs = timing.Elapsed.TotalMilliseconds;
             if (HasDeprecatedFields(request.Extra))
                 return Ok(new GetRecordsResponse(peak, Array.Empty<CoinRecordInfo>()));
             if (request.puzzleHashes.Any(hash => !IsValidHash(hash)))
@@ -120,21 +122,29 @@ namespace WalletServer.Controllers
 
             var infos = new List<CoinRecordInfo>();
             var balances = new Dictionary<string, FullBalanceInfo>(StringComparer.OrdinalIgnoreCase);
+            var pageMs = 0.0;
+            var balanceMs = 0.0;
             using var db = coinStore.Open();
             foreach (var hash in request.puzzleHashes)
             {
+                var queryStarted = timing.Elapsed.TotalMilliseconds;
                 var coinRecords = coinStore.GetPage(db, hash, request.hint, request.includeSpentCoins,
                     (uint?)request.startHeight, (uint?)request.endHeight, checked((uint)peak),
                     request.pageStart ?? 0, request.pageLength ?? 100);
+                pageMs += timing.Elapsed.TotalMilliseconds - queryStarted;
                 if (coinRecords.Length == 0) continue;
                 if (!balances.TryGetValue(hash, out var balance))
                 {
+                    queryStarted = timing.Elapsed.TotalMilliseconds;
                     balance = coinStore.GetBalance(db, hash, checked((uint)peak));
+                    balanceMs += timing.Elapsed.TotalMilliseconds - queryStarted;
                     balances.Add(hash, balance);
                 }
                 infos.Add(new CoinRecordInfo(hash, coinRecords.Select(x => x.Record).ToArray(), balance.Amount, balance));
             }
 
+            Response.Headers["Server-Timing"] = FormattableString.Invariant(
+                $"rpc;dur={rpcMs:F3},page;dur={pageMs:F3},balance;dur={balanceMs:F3},action;dur={timing.Elapsed.TotalMilliseconds:F3}");
             return Ok(new GetRecordsResponse(peak, infos.Where(_ => _.records.Length > 0).ToArray()));
         }
 
