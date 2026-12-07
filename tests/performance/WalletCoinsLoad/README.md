@@ -1,0 +1,15 @@
+# `/Wallet/coins` concurrency probe
+
+Run on the test host with the existing .NET 6 SDK image. This program sends only read requests to the migration API. It uses a fixed number of workers and a fixed duration; each worker waits for its previous response before sending another request.
+
+```sh
+dotnet run --project tests/performance/WalletCoinsLoad/WalletCoinsLoad.csproj -- http://127.0.0.1:5058 page 16 10
+```
+
+Modes:
+
+- `page`: repeatedly fetch page 2 of the known large hint result. This measures a warm materialized coin snapshot plus per-request SQLite chain checks.
+- `addresses`: query up to 500 distinct real puzzle hashes sampled from the known large hint result. This measures concurrent cache misses and mixed small queries.
+- `ahead`: send a checkpoint ten blocks ahead of the initial peak. This measures `server_behind` handling and the shared ahead-height peak refresh.
+
+Output is one JSON object with request count, status counts, throughput, latency percentiles, and `coin-load` timing when returned by the API. Run modes separately. Sample the API container's CPU and memory while the probe is active. The probe is a bounded capacity measurement, not a maximum throughput guarantee.
