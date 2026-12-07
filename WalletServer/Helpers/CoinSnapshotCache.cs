@@ -8,27 +8,27 @@ public sealed class CoinSnapshotCache : IDisposable
 {
     public const long CapacityBytes = 500L * 1024 * 1024;
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = CapacityBytes });
-    private readonly ConcurrentDictionary<string, Lazy<ChiaCoinStore.PageRow[]>> builds = new();
+    private readonly ConcurrentDictionary<string, Lazy<CoinRecordOutput[]>> builds = new();
 
-    public bool TryGet(string key, out ChiaCoinStore.PageRow[] rows)
+    public bool TryGet(string key, out CoinRecordOutput[] rows)
     {
-        if (cache.TryGetValue(key, out ChiaCoinStore.PageRow[]? found) && found is not null)
+        if (cache.TryGetValue(key, out CoinRecordOutput[]? found) && found is not null)
         {
             rows = found;
             return true;
         }
-        rows = Array.Empty<ChiaCoinStore.PageRow>();
+        rows = Array.Empty<CoinRecordOutput>();
         return false;
     }
 
-    public ChiaCoinStore.PageRow[] GetOrCreate(string key, Func<ChiaCoinStore.PageRow[]> build)
+    public CoinRecordOutput[] GetOrCreate(string key, Func<ChiaCoinStore.PageRow[]> build)
     {
         if (TryGet(key, out var cached)) return cached;
-        var pending = builds.GetOrAdd(key, _ => new Lazy<ChiaCoinStore.PageRow[]>(() =>
+        var pending = builds.GetOrAdd(key, _ => new Lazy<CoinRecordOutput[]>(() =>
         {
-            var rows = build();
-            // Conservative per-row allowance covers the CoinRecord graph and strings.
-            var size = checked(512L * rows.Length + key.Length * 2L + 256);
+            var rows = Array.ConvertAll(build(), CoinRecordOutput.FromPageRow);
+            // Includes the derived name, coin ID, amount flags and record graph.
+            var size = checked(1024L * rows.Length + key.Length * 2L + 256);
             if (size <= CapacityBytes)
                 cache.Set(key, rows, new MemoryCacheEntryOptions
                 {

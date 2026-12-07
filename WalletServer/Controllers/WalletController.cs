@@ -128,7 +128,7 @@ namespace WalletServer.Controllers
             [JsonExtensionData]
             public Dictionary<string, JsonElement>? Extra { get; init; }
         }
-        public record CoinPageInfo(string puzzleHash, CoinRecord[] records);
+        public record CoinPageInfo(string puzzleHash, CoinRecordOutput[] records);
         public record GetCoinsResponse(uint snapshotHeight, string snapshotHeaderHash,
             CoinPageInfo[] coins, string? nextCursor);
         public record CoinError(string code, uint? requestedHeight = null, uint? serverHeight = null);
@@ -328,7 +328,7 @@ namespace WalletServer.Controllers
             }
             var groups = page.Length == 0 ? Array.Empty<CoinPageInfo>() : new[]
             {
-                new CoinPageInfo(request.puzzleHash, page.Select(x => x.Record).ToArray()),
+                new CoinPageInfo(request.puzzleHash, page),
             };
             Response.Headers["Server-Timing"] = FormattableString.Invariant(
                 $"db-open;dur={dbOpenMs:F3},chain-check;dur={chainCheckMs:F3},coin-load;dur={coinSqlMs:F3},action;dur={timer.Elapsed.TotalMilliseconds:F3}");
