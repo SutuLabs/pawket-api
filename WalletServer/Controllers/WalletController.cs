@@ -38,7 +38,8 @@ namespace WalletServer.Controllers
         private static readonly Counter RequestCoinSolutionCount = Metrics.CreateCounter("request_coin_solution_total", "Number of CoinSolution request.", refererLabels);
         private static readonly Counter RequestBlockCount = Metrics.CreateCounter("request_block_total", "Number of Block request.", refererLabels);
         private static readonly Counter RequestOfferUploadCount = Metrics.CreateCounter("request_offer_upload_total", "Number of offer upload request.", refererLabels);
-        private static readonly SemaphoreSlim RecordsDatabaseGate = new(2, 2);
+        private static readonly SemaphoreSlim RecordsDatabaseGate = new(
+            Math.Max(4, Environment.ProcessorCount * 2));
 
         public WalletController(
             ILogger<WalletController> logger,
