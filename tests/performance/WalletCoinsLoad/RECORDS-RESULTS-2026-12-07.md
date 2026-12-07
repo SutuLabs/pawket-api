@@ -14,10 +14,18 @@ A single large-address request returned 200 in about 1.5 seconds after adding ph
 
 ## Protection and retest
 
-The legacy route now allows at most two concurrent database scan sections per API instance. Requests waiting for a slot respect request cancellation. The response body and balance calculation are unchanged. `Server-Timing` includes `rpc`, `queue`, `page`, `balance`, and `action` phases.
+The first protection experiment allowed at most two concurrent database scan sections per API instance. Requests waiting for a slot respected request cancellation. The response body and balance calculation were unchanged. `Server-Timing` includes `rpc`, `queue`, `page`, `balance`, and `action` phases.
 
 | Records workers | Send window | Records responses | Records p50 / p95 | Control responses | Control p50 / p95 / max |
 | ---: | ---: | --- | --- | --- | --- |
 | 32 | 5 s | 38 × 200 | 13.08 / 20.12 s | 39 × 200 | 1.7 / 222 / 668 ms |
 
-This explicitly trades legacy endpoint latency for isolation: the same large-address workload still completes, while the unrelated coin query remains responsive. The protected API process high-water RSS was about 242 MiB. The API stayed running, and the full migration suite passed 57/57 after the run. This is a bounded five-second stress test, not a sustained-capacity guarantee. Different large addresses or multiple-hash requests could take longer; the two-slot limit bounds simultaneous legacy database scans, not peak-height RPC calls made before the gate.
+The two-slot version explicitly traded legacy endpoint latency for isolation: the same large-address workload completed, while the unrelated coin query remained responsive. Its API process high-water RSS was about 242 MiB.
+
+## CPU-sized gate and in-flight sharing
+
+The requested scan limit is now `max(4, Environment.ProcessorCount × 2)` per API instance. On this four-core test host it is eight. With only that limit, the 32-worker run completed 40/40 large-address requests with p95 12.34 seconds, but just three control requests completed during the send window (control p95 10.96 seconds). Raising the gate alone therefore removed most of the isolation benefit.
+
+The final version keeps the eight-slot limit and shares one in-flight database calculation among concurrent `/Wallet/records` requests with identical lookup fields and peak height. It retains no result after that calculation finishes; later requests still compute the balance again. A 32-worker, five-second run then completed **128/128** large-address requests with p50 1.24 seconds and p95 **2.41 seconds**. The control probe completed **38/38** requests, p50 1.37 ms and p95 **191 ms** (maximum 756 ms). API process high-water RSS was about 263 MiB. The API stayed running and the full migration suite passed 57/57 afterward.
+
+These are bounded five-second comparisons, not sustained-capacity guarantees. Different page offsets, filters, or addresses are not coalesced, though the CPU-sized gate still limits their simultaneous database work. Peak-height RPC calls occur before that gate. The final result specifically demonstrates that repeated identical requests for this large address no longer duplicate the expensive scan.
