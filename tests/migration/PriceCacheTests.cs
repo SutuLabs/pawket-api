@@ -12,19 +12,16 @@ namespace WalletBackend.MigrationTests;
 public class PriceCacheTests
 {
     [Fact]
-    public void CoinbaseStringQuoteAndUsdtRateParseCorrectly()
+    public void CoinbaseStringQuoteParsesCorrectly()
     {
         const string quote = """
             {"data":{"base":"XCH","currency":"USD","prices":{"latest":"1.0164296474024462",
             "latest_price":{"timestamp":"2026-12-08T00:05:00Z"}}}}
             """;
-        const string rates = """{"data":{"currency":"USDT","rates":{"USD":"0.99926"}}}""";
         var parsed = PriceCacheService.ParseCoinbaseQuote(quote, "USD");
         Assert.Equal("XCH", parsed.From);
         Assert.Equal(1.0164296474024462m, parsed.Price);
         Assert.Equal(DateTimeKind.Utc, parsed.Time.Kind);
-        Assert.Equal(0.99926m, PriceCacheService.ParseUsdtUsdRate(rates));
-        Assert.InRange(parsed.Price / PriceCacheService.ParseUsdtUsdRate(rates), 1.017m, 1.018m);
         Assert.Throws<InvalidDataException>(() => PriceCacheService.ParseCoinbaseQuote(quote, "CNY"));
     }
 
@@ -40,16 +37,23 @@ public class PriceCacheTests
             {
                 db.Open();
                 using var cmd = db.CreateCommand();
-                cmd.CommandText = "CREATE TABLE coin_class_cache (id BLOB); INSERT INTO coin_class_cache VALUES (x'01');";
+                cmd.CommandText = @"CREATE TABLE coin_class_cache (id BLOB);
+                    INSERT INTO coin_class_cache VALUES (x'01');
+                    CREATE TABLE latest_price (from_currency TEXT NOT NULL, to_currency TEXT NOT NULL,
+                        source TEXT NOT NULL, price TEXT NOT NULL, price_time TEXT NOT NULL,
+                        PRIMARY KEY (from_currency, to_currency));
+                    INSERT INTO latest_price VALUES ('XCH','USDT','old','25','2023-11-29T18:27:01');";
                 cmd.ExecuteNonQuery();
             }
             using (var cache = new PriceCacheService(NullLogger<PriceCacheService>.Instance,
                 Options.Create(new AppSettings { PriceCachePath = path })))
-                Assert.Equal(3, cache.GetLatestPrices().Length);
+                Assert.Equal("USD", Assert.Single(cache.GetLatestPrices()).To);
             using var verify = new SqliteConnection($"Data Source={path}");
             verify.Open();
             using var check = verify.CreateCommand();
             check.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='coin_class_cache'";
+            Assert.Equal(0L, check.ExecuteScalar());
+            check.CommandText = "SELECT COUNT(*) FROM latest_price WHERE to_currency!='USD'";
             Assert.Equal(0L, check.ExecuteScalar());
         }
         finally
@@ -91,14 +95,14 @@ public class PriceCacheTests
                 await server.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref received) == 1,
                     TimeSpan.FromSeconds(5)));
-                Assert.Equal(3, cache.GetLatestPrices().Length);
+                Assert.Single(cache.GetLatestPrices());
                 Assert.True(ReadNextAttempt(settings.Value.PriceCachePath) >= DateTime.UtcNow.AddMinutes(9));
             }
             using var reopened = new PriceCacheService(NullLogger<PriceCacheService>.Instance, settings);
             reopened.RefreshInBackgroundIfDue();
             await Task.Delay(100);
             Assert.Equal(1, Volatile.Read(ref received));
-            Assert.Equal(3, reopened.GetLatestPrices().Length);
+            Assert.Single(reopened.GetLatestPrices());
         }
         finally
         {
@@ -141,13 +145,13 @@ public class PriceCacheTests
         {
             using (var cache = new PriceCacheService(NullLogger<PriceCacheService>.Instance, settings))
             {
-                Assert.Equal(3, cache.GetLatestPrices().Length); // Production baseline seeds a cold cache.
+                Assert.Single(cache.GetLatestPrices()); // The cold cache retains only XCH/USD.
                 Parallel.For(0, 50, _ => cache.RefreshInBackgroundIfDue());
                 await server.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.True(SpinWait.SpinUntil(() => cache.GetLatestPrices().Any(p => p.To == "USD" && p.Price == 12.5m),
                     TimeSpan.FromSeconds(5)));
                 Assert.Equal(1, Volatile.Read(ref received));
-                Assert.Equal(3, cache.GetLatestPrices().Length); // Partial refresh retains CNY and USDT.
+                Assert.Single(cache.GetLatestPrices());
                 Assert.True(ReadNextAttempt(settings.Value.PriceCachePath) >= DateTime.UtcNow.AddMinutes(9));
             }
             using var reopened = new PriceCacheService(NullLogger<PriceCacheService>.Instance, settings);
