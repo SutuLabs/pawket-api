@@ -60,6 +60,11 @@ public sealed class PriceCacheService : IDisposable
                 consecutive_failures INTEGER NOT NULL
             );";
         schema.ExecuteNonQuery();
+        using (var obsoletePrices = db.CreateCommand())
+        {
+            obsoletePrices.CommandText = "DELETE FROM latest_price WHERE from_currency!='XCH' OR to_currency!='USD'";
+            obsoletePrices.ExecuteNonQuery();
+        }
         try
         {
             using var obsolete = db.CreateCommand();
@@ -94,7 +99,7 @@ public sealed class PriceCacheService : IDisposable
         EnsureInitialized();
         using var db = Open();
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT source, from_currency, to_currency, price, price_time FROM latest_price WHERE from_currency='XCH' ORDER BY to_currency";
+        cmd.CommandText = "SELECT source, from_currency, to_currency, price, price_time FROM latest_price WHERE from_currency='XCH' AND to_currency='USD'";
         using var reader = cmd.ExecuteReader();
         var result = new List<MiscController.PriceResponse>();
         while (reader.Read())
@@ -167,22 +172,14 @@ public sealed class PriceCacheService : IDisposable
     private async Task<MiscController.PriceResponse[]> FetchJsonFeedAsync(string url)
     {
         var json = await http.GetStringAsync(url);
-        return JsonSerializer.Deserialize(json, AotJsonContext.Default.PriceResponseArray)
-            ?? Array.Empty<MiscController.PriceResponse>();
+        return (JsonSerializer.Deserialize(json, AotJsonContext.Default.PriceResponseArray)
+            ?? Array.Empty<MiscController.PriceResponse>()).Where(p => p.From == "XCH" && p.To == "USD").ToArray();
     }
 
     private async Task<MiscController.PriceResponse[]> FetchCoinbaseAsync()
     {
-        var result = new List<MiscController.PriceResponse>();
-        foreach (var currency in new[] { "CNY", "USD" })
-        {
-            var json = await http.GetStringAsync($"https://www.coinbase.com/api/v2/assets/prices/chia-network?base={currency}");
-            result.Add(ParseCoinbaseQuote(json, currency));
-        }
-        var rates = await http.GetStringAsync("https://api.coinbase.com/v2/exchange-rates?currency=USDT");
-        var usd = result.Single(p => p.To == "USD");
-        result.Add(new("coinbase", "XCH", "USDT", usd.Price / ParseUsdtUsdRate(rates), usd.Time));
-        return result.ToArray();
+        var json = await http.GetStringAsync("https://www.coinbase.com/api/v2/assets/prices/chia-network?base=USD");
+        return [ParseCoinbaseQuote(json, "USD")];
     }
 
     internal static MiscController.PriceResponse ParseCoinbaseQuote(string json, string currency)
@@ -199,20 +196,8 @@ public sealed class PriceCacheService : IDisposable
         return new("coinbase", "XCH", currency, price, time);
     }
 
-    internal static decimal ParseUsdtUsdRate(string json)
-    {
-        using var doc = JsonDocument.Parse(json);
-        var data = doc.RootElement.GetProperty("data");
-        if (data.GetProperty("currency").GetString() != "USDT")
-            throw new InvalidDataException("Unexpected Coinbase exchange-rate base");
-        var rate = decimal.Parse(data.GetProperty("rates").GetProperty("USD").GetString()!,
-            NumberStyles.Float, CultureInfo.InvariantCulture);
-        if (rate <= 0) throw new InvalidDataException("Invalid Coinbase USDT/USD rate");
-        return rate;
-    }
-
     private static bool IsValid(MiscController.PriceResponse p) =>
-        p.From == "XCH" && !string.IsNullOrWhiteSpace(p.To) && !string.IsNullOrWhiteSpace(p.Source)
+        p.From == "XCH" && p.To == "USD" && !string.IsNullOrWhiteSpace(p.Source)
         && p.Price > 0 && p.Time != default;
 
     private static void Upsert(SqliteConnection db, SqliteTransaction tx, MiscController.PriceResponse p)
@@ -244,7 +229,7 @@ public sealed class PriceCacheService : IDisposable
         var prices = JsonSerializer.Deserialize(File.ReadAllText(file), AotJsonContext.Default.PriceResponseArray)
             ?? Array.Empty<MiscController.PriceResponse>();
         using var tx = db.BeginTransaction();
-        foreach (var price in prices)
+        foreach (var price in prices.Where(p => p.From == "XCH" && p.To == "USD"))
         {
             if (!IsValid(price)) throw new InvalidOperationException("Invalid initial price fixture");
             Upsert(db, tx, price);
