@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace WalletBackend.MigrationTests;
@@ -17,6 +18,34 @@ public class LegacyEdgeCasesTests
     private const string KnownHash = "0x5e203e8472a28befa0fa47a7a27cd38ba2d4f699e008f342cd3efea1d233b9c2";
     private const string FrontendHash = "913d5a825ab968f42ca8afa35cd3df73d9f1cad01750b2c45c98fd029bd01498";
     private const string Unknown = "0x0000000000000000000000000000000000000000000000000000000000000000";
+
+    [Fact]
+    public async Task RecordsMatchCompleteFrozenFrontendResponse()
+    {
+        using var response = await Client.PostAsJsonAsync("Wallet/records", new
+        {
+            puzzleHashes = new[] { FrontendHash }, includeSpentCoins = true, hint = false,
+        });
+        response.EnsureSuccessStatusCode();
+        var actual = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        var expected = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+            "legacy-records-frontend.json")))!;
+        NormalizeRecords(actual);
+        NormalizeRecords(expected);
+        Assert.True(JsonNode.DeepEquals(expected, actual),
+            "The complete /Wallet/records response differs from the frozen old online response");
+    }
+
+    private static void NormalizeRecords(JsonNode node)
+    {
+        var root = node.AsObject();
+        root.Remove("peekHeight"); // The two full nodes can have different peaks.
+        var group = root["coins"]!.AsArray()[0]!.AsObject();
+        var records = group["records"]!.AsArray();
+        group["records"] = new JsonArray(records.Select(record => record!.DeepClone())
+            .OrderBy(record => record!["coin"]!["name"]!.GetValue<string>(),
+                StringComparer.Ordinal).ToArray());
+    }
 
     [Fact]
     public async Task RecordsKeepLegacyCoinNumbersAndCanonicalNames()
