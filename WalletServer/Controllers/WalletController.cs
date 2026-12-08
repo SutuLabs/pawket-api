@@ -114,7 +114,7 @@ namespace WalletServer.Controllers
             public Dictionary<string, JsonElement>? Extra { get; init; }
         }
         public record GetRecordsResponse(long peekHeight, CoinRecordInfo[] coins);
-        public record CoinRecordInfo(string puzzleHash, CoinRecord[] records, long? balance, FullBalanceInfo? balanceInfo);
+        public record CoinRecordInfo(string puzzleHash, LegacyCoinRecordOutput[] records, long? balance, FullBalanceInfo? balanceInfo);
         internal record RecordsCacheKey(long peak, string[] puzzleHashes, long? startHeight,
             ulong? endHeight, long? pageStart, int? pageLength, bool includeSpentCoins, bool hint);
         public record GetCoinsRequest(
@@ -219,7 +219,8 @@ namespace WalletServer.Controllers
                         balanceMs += timing.Elapsed.TotalMilliseconds - queryStarted;
                         balances.Add(hash, balance);
                     }
-                    infos.Add(new CoinRecordInfo(hash, coinRecords.Select(x => x.Record).ToArray(), balance.Amount, balance));
+                    infos.Add(new CoinRecordInfo(hash,
+                        Array.ConvertAll(coinRecords, LegacyCoinRecordOutput.FromPageRow), balance.Amount, balance));
                 }
                 return new RecordsDbResult(
                     new GetRecordsResponse(peak, infos.Where(_ => _.records.Length > 0).ToArray()),
