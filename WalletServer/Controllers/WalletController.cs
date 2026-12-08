@@ -279,16 +279,29 @@ namespace WalletServer.Controllers
                     return BadRequest("Invalid cursor");
             }
 
+            var key = previous is null ? null : CoinSnapshotKey(request, previous.SnapshotHeight,
+                previous.SnapshotHeaderHash);
+            if (key is not null && coinSnapshots.TryGetRecentlyValidated(key, out var cached))
+                return CoinPage(request, previous!, cached, previous!.SnapshotHeight,
+                    previous.SnapshotHeaderHash, timer, 0, 0, 0);
+
             using var db = coinStore.Open();
             var dbOpenMs = timer.Elapsed.TotalMilliseconds;
             using var transaction = db.BeginTransaction(deferred: true);
             var snapshot = previous is null
                 ? chainPoints.GetLatest(coinStore, db, transaction, request.height)
                 : coinStore.GetMainChainPoint(db, previous.SnapshotHeight, transaction);
-            if (snapshot is null) return Conflict(new CoinError("snapshot_mismatch"));
+            if (snapshot is null)
+            {
+                if (key is not null) coinSnapshots.Remove(key);
+                return Conflict(new CoinError("snapshot_mismatch"));
+            }
             if (previous is not null && !snapshot.HeaderHash.Equals(previous.SnapshotHeaderHash,
                     StringComparison.OrdinalIgnoreCase))
+            {
+                if (key is not null) coinSnapshots.Remove(key);
                 return Conflict(new CoinError("snapshot_mismatch"));
+            }
             if (request.height.HasValue && request.height.Value > snapshot.Height)
             {
                 var difference = (ulong)request.height.Value - snapshot.Height;
@@ -300,11 +313,14 @@ namespace WalletServer.Controllers
             {
                 var anchor = coinStore.GetMainChainPoint(db, request.height, transaction);
                 if (!string.Equals(anchor?.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (key is not null) coinSnapshots.Remove(key);
                     return Conflict(new CoinError("height_hash_mismatch"));
+                }
             }
 
             var chainCheckMs = timer.Elapsed.TotalMilliseconds - dbOpenMs;
-            var key = $"{request.puzzleHash.ToLowerInvariant()}|{request.matchBy}|{request.height}|{request.headerHash?.ToLowerInvariant()}|{snapshot.Height}|{snapshot.HeaderHash}";
+            key ??= CoinSnapshotKey(request, snapshot.Height, snapshot.HeaderHash);
             var coinSqlMs = 0.0;
             var rows = coinSnapshots.GetOrCreate(key, () =>
             {
@@ -315,6 +331,18 @@ namespace WalletServer.Controllers
                 return result;
             });
             transaction.Commit();
+            coinSnapshots.MarkValidated(key);
+            return CoinPage(request, previous, rows, snapshot.Height, snapshot.HeaderHash,
+                timer, dbOpenMs, chainCheckMs, coinSqlMs);
+        }
+
+        private static string CoinSnapshotKey(GetCoinsRequest request, uint height, string headerHash) =>
+            $"{request.puzzleHash.ToLowerInvariant()}|{request.matchBy}|{request.height}|{request.headerHash?.ToLowerInvariant()}|{height}|{headerHash}";
+
+        private ApiResponse CoinPage(GetCoinsRequest request, CoinsCursor? previous,
+            CoinRecordOutput[] rows, uint snapshotHeight, string snapshotHeaderHash,
+            Stopwatch timer, double dbOpenMs, double chainCheckMs, double coinSqlMs)
+        {
             var start = previous?.NextIndex ?? 0;
             if (start > rows.Length) return BadRequest("Invalid cursor");
             var end = Math.Min(rows.Length, checked(start + request.pageLength));
@@ -323,8 +351,8 @@ namespace WalletServer.Controllers
             if (end < rows.Length)
             {
                 next = EncodeCursor(new CoinsCursor(request.puzzleHash, request.matchBy,
-                    request.height, request.headerHash, request.pageLength, snapshot.Height,
-                    snapshot.HeaderHash, end));
+                    request.height, request.headerHash, request.pageLength, snapshotHeight,
+                    snapshotHeaderHash, end));
             }
             var groups = page.Length == 0 ? Array.Empty<CoinPageInfo>() : new[]
             {
@@ -332,7 +360,7 @@ namespace WalletServer.Controllers
             };
             Response.Headers["Server-Timing"] = FormattableString.Invariant(
                 $"db-open;dur={dbOpenMs:F3},chain-check;dur={chainCheckMs:F3},coin-load;dur={coinSqlMs:F3},action;dur={timer.Elapsed.TotalMilliseconds:F3}");
-            return Ok(new GetCoinsResponse(snapshot.Height, snapshot.HeaderHash, groups, next));
+            return Ok(new GetCoinsResponse(snapshotHeight, snapshotHeaderHash, groups, next));
         }
 
         private static bool HasDeprecatedFields(Dictionary<string, JsonElement>? extra) =>
