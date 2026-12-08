@@ -15,7 +15,35 @@ public class LegacyEdgeCasesTests
         Timeout = TimeSpan.FromSeconds(90),
     };
     private const string KnownHash = "0x5e203e8472a28befa0fa47a7a27cd38ba2d4f699e008f342cd3efea1d233b9c2";
+    private const string FrontendHash = "913d5a825ab968f42ca8afa35cd3df73d9f1cad01750b2c45c98fd029bd01498";
     private const string Unknown = "0x0000000000000000000000000000000000000000000000000000000000000000";
+
+    [Fact]
+    public async Task RecordsKeepLegacyCoinNumbersAndCanonicalNames()
+    {
+        using var response = await Client.PostAsJsonAsync("Wallet/records", new
+        {
+            puzzleHashes = new[] { FrontendHash }, includeSpentCoins = true, hint = false,
+        });
+        response.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var group = Assert.Single(body.RootElement.GetProperty("coins").EnumerateArray());
+        Assert.Equal(57, group.GetProperty("records").GetArrayLength());
+        Assert.Equal(149800000000L, group.GetProperty("balance").GetInt64());
+        foreach (var record in group.GetProperty("records").EnumerateArray())
+        {
+            var coin = record.GetProperty("coin");
+            Assert.Equal(JsonValueKind.Number, coin.GetProperty("amount").ValueKind);
+            Assert.False(coin.TryGetProperty("coinId", out _));
+        }
+        var highBitCoin = group.GetProperty("records").EnumerateArray().Single(r =>
+            r.GetProperty("coin").GetProperty("parentCoinInfo").GetString()
+                == "0x0bd815965aeaa8e2658ee88fcac298ede05e4c6a82f59e79bb786a7819a38c9d")
+            .GetProperty("coin");
+        Assert.Equal("800E8DFC00", highBitCoin.GetProperty("amountHex").GetString());
+        Assert.Equal("8485CD7C429352802A697AB4C751FE4B8900E6D812F0E98F4BF38D77E9E71AB3",
+            highBitCoin.GetProperty("name").GetString());
+    }
 
     [Fact]
     public async Task MoreThanThreeHundredPuzzleHashesRetainsValidation()
