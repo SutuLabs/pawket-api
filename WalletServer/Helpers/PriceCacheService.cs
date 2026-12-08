@@ -10,6 +10,7 @@ namespace WalletServer.Helpers;
 /// <summary>Persistent last-known prices with one background refresh per API instance.</summary>
 public sealed class PriceCacheService : IDisposable
 {
+    private const int MinimumRefreshMinutes = 10;
     private readonly ILogger<PriceCacheService> logger;
     private readonly AppSettings settings;
     private readonly HttpClient http;
@@ -110,9 +111,14 @@ public sealed class PriceCacheService : IDisposable
         {
             if (running || DateTime.UtcNow < nextAttemptUtc) return;
             running = true;
-            nextAttemptUtc = DateTime.UtcNow.AddMinutes(Math.Max(1, settings.PriceRefreshMinutes));
+            nextAttemptUtc = DateTime.UtcNow.AddMinutes(Math.Max(MinimumRefreshMinutes, settings.PriceRefreshMinutes));
             try { SaveRefreshState(); }
-            catch (Exception ex) { logger.LogWarning(ex, "Unable to persist price refresh cooldown"); }
+            catch (Exception ex)
+            {
+                running = false;
+                logger.LogWarning(ex, "Unable to persist price refresh cooldown; skipping external request");
+                return;
+            }
         }
         _ = Task.Run(RefreshAsync);
     }
@@ -136,7 +142,7 @@ public sealed class PriceCacheService : IDisposable
             lock (gate)
             {
                 consecutiveFailures = 0;
-                nextAttemptUtc = DateTime.UtcNow.AddMinutes(Math.Max(1, settings.PriceRefreshMinutes));
+                nextAttemptUtc = DateTime.UtcNow.AddMinutes(Math.Max(MinimumRefreshMinutes, settings.PriceRefreshMinutes));
                 SaveRefreshState();
             }
         }
@@ -146,7 +152,8 @@ public sealed class PriceCacheService : IDisposable
             lock (gate)
             {
                 consecutiveFailures = Math.Min(consecutiveFailures + 1, 6);
-                nextAttemptUtc = DateTime.UtcNow.AddMinutes(Math.Min(60, 1 << consecutiveFailures));
+                nextAttemptUtc = DateTime.UtcNow.AddMinutes(
+                    Math.Max(MinimumRefreshMinutes, Math.Min(60, 1 << consecutiveFailures)));
                 try { SaveRefreshState(); }
                 catch (Exception saveEx) { logger.LogWarning(saveEx, "Unable to persist price refresh backoff"); }
             }
@@ -170,13 +177,38 @@ public sealed class PriceCacheService : IDisposable
         foreach (var currency in new[] { "CNY", "USD" })
         {
             var json = await http.GetStringAsync($"https://www.coinbase.com/api/v2/assets/prices/chia-network?base={currency}");
-            using var doc = JsonDocument.Parse(json);
-            var data = doc.RootElement.GetProperty("data");
-            var price = data.GetProperty("prices").GetProperty("latest").GetDecimal();
-            var time = data.GetProperty("prices").GetProperty("latest_price").GetProperty("timestamp").GetDateTime();
-            result.Add(new("coinbase", data.GetProperty("base").GetString()!, data.GetProperty("currency").GetString()!, price, time));
+            result.Add(ParseCoinbaseQuote(json, currency));
         }
+        var rates = await http.GetStringAsync("https://api.coinbase.com/v2/exchange-rates?currency=USDT");
+        var usd = result.Single(p => p.To == "USD");
+        result.Add(new("coinbase", "XCH", "USDT", usd.Price / ParseUsdtUsdRate(rates), usd.Time));
         return result.ToArray();
+    }
+
+    internal static MiscController.PriceResponse ParseCoinbaseQuote(string json, string currency)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var data = doc.RootElement.GetProperty("data");
+        if (data.GetProperty("base").GetString() != "XCH"
+            || data.GetProperty("currency").GetString() != currency)
+            throw new InvalidDataException("Unexpected Coinbase price pair");
+        var prices = data.GetProperty("prices");
+        var price = decimal.Parse(prices.GetProperty("latest").GetString()!,
+            NumberStyles.Float, CultureInfo.InvariantCulture);
+        var time = prices.GetProperty("latest_price").GetProperty("timestamp").GetDateTime();
+        return new("coinbase", "XCH", currency, price, time);
+    }
+
+    internal static decimal ParseUsdtUsdRate(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var data = doc.RootElement.GetProperty("data");
+        if (data.GetProperty("currency").GetString() != "USDT")
+            throw new InvalidDataException("Unexpected Coinbase exchange-rate base");
+        var rate = decimal.Parse(data.GetProperty("rates").GetProperty("USD").GetString()!,
+            NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (rate <= 0) throw new InvalidDataException("Invalid Coinbase USDT/USD rate");
+        return rate;
     }
 
     private static bool IsValid(MiscController.PriceResponse p) =>
