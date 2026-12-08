@@ -63,6 +63,18 @@ public class CoinSyncQueryTests
     }
 
     [Fact]
+    public void CachedCoinSnapshotNeedsChainValidationLease()
+    {
+        using var cache = new CoinSnapshotCache();
+        cache.GetOrCreate("query", () => Array.Empty<ChiaCoinStore.PageRow>());
+        Assert.False(cache.TryGetRecentlyValidated("query", out _));
+        cache.MarkValidated("query");
+        Assert.True(cache.TryGetRecentlyValidated("query", out _));
+        cache.Remove("query");
+        Assert.False(cache.TryGetRecentlyValidated("query", out _));
+    }
+
+    [Fact]
     public async Task AheadPeakRefreshEventuallySeesNewBlock()
     {
         var directory = Path.Combine(Path.GetTempPath(), "pawket-peak-" + Guid.NewGuid().ToString("N"));

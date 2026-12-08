@@ -111,6 +111,26 @@ public class RecordsCursorTests
     }
 
     [Fact]
+    public async Task RecentContinuationUsesValidatedSnapshotWithoutOpeningDatabase()
+    {
+        using var first = await Client.PostAsJsonAsync("Wallet/coins", new
+        {
+            puzzleHash = LargeHint, matchBy = "hint", pageLength = 100,
+        });
+        first.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+        var cursor = body.RootElement.GetProperty("nextCursor").GetString();
+        Assert.NotNull(cursor);
+        using var next = await Client.PostAsJsonAsync("Wallet/coins", new
+        {
+            puzzleHash = LargeHint, matchBy = "hint", pageLength = 100, cursor,
+        });
+        next.EnsureSuccessStatusCode();
+        Assert.Contains("db-open;dur=0.000", next.Headers.GetValues("Server-Timing").Single());
+        Assert.Contains("chain-check;dur=0.000", next.Headers.GetValues("Server-Timing").Single());
+    }
+
+    [Fact]
     public async Task MatchingHeightReturnsOnlyLaterChanges()
     {
         using var baseResponse = await Client.PostAsJsonAsync("Wallet/coins", new
