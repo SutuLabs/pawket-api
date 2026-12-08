@@ -63,13 +63,15 @@ public class CoinSyncQueryTests
     }
 
     [Fact]
-    public void CachedCoinSnapshotNeedsChainValidationLease()
+    public async Task CachedCoinSnapshotNeedsChainValidationLease()
     {
         using var cache = new CoinSnapshotCache();
         cache.GetOrCreate("query", () => Array.Empty<ChiaCoinStore.PageRow>());
         Assert.False(cache.TryGetRecentlyValidated("query", out _));
         cache.MarkValidated("query");
         Assert.True(cache.TryGetRecentlyValidated("query", out _));
+        await Task.Delay(1100);
+        Assert.False(cache.TryGetRecentlyValidated("query", out _));
         cache.Remove("query");
         Assert.False(cache.TryGetRecentlyValidated("query", out _));
     }
