@@ -60,6 +60,23 @@ The push log is owner-restricted JSONL with configurable rotation (default 10 ×
 
 ## Test baseline and current status
 
+### Cross-interface sample audit (2026-12-08)
+
+Compared the old online API with the current test API using a few read-only Chia SQLite samples. This is a sample audit, not an exhaustive chain equality proof. The retained routes were checked as follows:
+
+| Route | Sample and result |
+| --- | --- |
+| `POST /Wallet/records` | Four sampled puzzle hashes (1, 17, and 35 coin histories), two sampled hints, spent/unspent filtering, and offset pagination matched field-for-field after excluding the nodes' different `peekHeight` and sorting records with tied heights. The old API ignores `startHeight`/`endHeight`; the replacement applies the explicitly designed height filter, so requests supplying those fields differ intentionally. |
+| `POST /Wallet/coins` | New route with no old counterpart: a sampled 17-coin address returned 10 records on page one and 7 on page two with one fixed snapshot height. |
+| `POST /Wallet/get-puzzle` | Three sampled historical spent coins returned identical status and JSON. |
+| `POST /Wallet/get-coin-solution` | Three sampled historical spent coins in the `coinIds` form, plus one `coinId` legacy-form request, returned identical status and JSON. |
+| `POST /Wallet/get-block` | Four historical requested heights, including blocks with generators: all non-generator fields and all six decompressed generator payloads matched. The gzip/Base64 strings differed; two successive old-API requests also produced different gzip bytes because the old gzip header contains a changing timestamp. |
+| `POST /Wallet/pushtx`, `POST /Wallet/offers` | Invalid requests returned identical 400 responses. No real transaction or offer was submitted during this audit. |
+| `GET /Wallet/network`, `GET /Misc/taildb`, `GET /Misc/version` | Responses matched byte-for-byte. |
+| `GET /Misc/prices` | Intentional contract change: the replacement returns only the cached XCH→USD row. Quote price and timestamp may differ because each service refreshes on its own schedule. |
+
+The test node was behind the old online node, so `peekHeight` and any as-yet-unsynced recent chain data can differ. Removed `/Name/*`, `/Inscription/*`, and `/Wallet/analysis` routes are outside this retained-route audit.
+
 The frozen old API on test port 5057 and its PostgreSQL slice remain untouched. Its C# xUnit baseline previously passed 31/31 and includes real spent/unspent coins, positive puzzle/solution, block generator, and CAT/DID/NFT samples. See [README.md](README.md) for fixture details. That suite preserves the old contract, including now-deprecated class behavior; it is not expected to run unmodified against the new API.
 
 The isolated replacement API runs against the test machine's local Chia node, with its Chia directory bind-mounted read-only. On 2026-12-08 the updated C# migration suite passed **69/69** against the records-contract Native AOT image. The suite covers retained interfaces, deprecation-empty behavior for both legacy fields (including false), full traversal of more than 8,000 real hint coins, cursor filter rejection, wrong height/hash rejection, both-mode deduplication and later-spend selection, concurrent cache build, amount-boundary JSON shape, the frontend's real legacy records request, USD-only prices, Coinbase string-price parsing, persisted minimum refresh interval, removed routes, and file logging. A real test-host proxy refresh returned the seeded 2025 USD value immediately, then a new Coinbase USD quote on the next request; the proxy address was passed only through the price-specific runtime setting and is not stored in the repository. No live reorganization was induced in the full node; reorg-related behavior is checked by synthetic SQLite state and hash-mismatch tests. Automated tests do not submit a live transaction or offer. A manual empty-spend invalid transaction and empty offer produced the same HTTP 400 bodies on old and AOT APIs. No complete-chain copy or 100,000-block Syncer replay is needed.
