@@ -12,6 +12,23 @@ namespace WalletBackend.MigrationTests;
 public class PriceCacheTests
 {
     [Fact]
+    public void CoinbaseStringQuoteAndUsdtRateParseCorrectly()
+    {
+        const string quote = """
+            {"data":{"base":"XCH","currency":"USD","prices":{"latest":"1.0164296474024462",
+            "latest_price":{"timestamp":"2026-12-08T00:05:00Z"}}}}
+            """;
+        const string rates = """{"data":{"currency":"USDT","rates":{"USD":"0.99926"}}}""";
+        var parsed = PriceCacheService.ParseCoinbaseQuote(quote, "USD");
+        Assert.Equal("XCH", parsed.From);
+        Assert.Equal(1.0164296474024462m, parsed.Price);
+        Assert.Equal(DateTimeKind.Utc, parsed.Time.Kind);
+        Assert.Equal(0.99926m, PriceCacheService.ParseUsdtUsdRate(rates));
+        Assert.InRange(parsed.Price / PriceCacheService.ParseUsdtUsdRate(rates), 1.017m, 1.018m);
+        Assert.Throws<InvalidDataException>(() => PriceCacheService.ParseCoinbaseQuote(quote, "CNY"));
+    }
+
+    [Fact]
     public void RemovesObsoleteClassificationTableWithoutLosingPrices()
     {
         var directory = Path.Combine(Path.GetTempPath(), "pawket-price-cleanup-" + Guid.NewGuid().ToString("N"));
@@ -64,6 +81,7 @@ public class PriceCacheTests
         {
             PriceCachePath = Path.Combine(directory, "prices.sqlite"),
             PriceSourceUrl = $"http://127.0.0.1:{port}/prices",
+            PriceRefreshMinutes = 1,
         });
         try
         {
@@ -74,6 +92,7 @@ public class PriceCacheTests
                 Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref received) == 1,
                     TimeSpan.FromSeconds(5)));
                 Assert.Equal(3, cache.GetLatestPrices().Length);
+                Assert.True(ReadNextAttempt(settings.Value.PriceCachePath) >= DateTime.UtcNow.AddMinutes(9));
             }
             using var reopened = new PriceCacheService(NullLogger<PriceCacheService>.Instance, settings);
             reopened.RefreshInBackgroundIfDue();
@@ -116,7 +135,7 @@ public class PriceCacheTests
         {
             PriceCachePath = Path.Combine(directory, "prices.sqlite"),
             PriceSourceUrl = $"http://127.0.0.1:{port}/prices",
-            PriceRefreshMinutes = 10,
+            PriceRefreshMinutes = 1,
         });
         try
         {
@@ -129,6 +148,7 @@ public class PriceCacheTests
                     TimeSpan.FromSeconds(5)));
                 Assert.Equal(1, Volatile.Read(ref received));
                 Assert.Equal(3, cache.GetLatestPrices().Length); // Partial refresh retains CNY and USDT.
+                Assert.True(ReadNextAttempt(settings.Value.PriceCachePath) >= DateTime.UtcNow.AddMinutes(9));
             }
             using var reopened = new PriceCacheService(NullLogger<PriceCacheService>.Instance, settings);
             Assert.Equal(12.5m, reopened.GetLatestPrices().Single(p => p.To == "USD").Price);
@@ -141,5 +161,15 @@ public class PriceCacheTests
             listener.Stop();
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    private static DateTime ReadNextAttempt(string path)
+    {
+        using var db = new SqliteConnection($"Data Source={path}");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT next_attempt_utc FROM price_refresh_state WHERE id=1";
+        return DateTime.Parse((string)cmd.ExecuteScalar()!, null,
+            System.Globalization.DateTimeStyles.RoundtripKind);
     }
 }
