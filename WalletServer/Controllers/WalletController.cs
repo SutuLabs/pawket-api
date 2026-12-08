@@ -285,6 +285,22 @@ namespace WalletServer.Controllers
                 return CoinPage(request, previous!, cached, previous!.SnapshotHeight,
                     previous.SnapshotHeaderHash, timer, 0, 0, 0);
 
+            if (key is not null && coinSnapshots.TryGetValidationGate(key, out var gate))
+            {
+                lock (gate)
+                {
+                    if (coinSnapshots.TryGetRecentlyValidated(key, out cached))
+                        return CoinPage(request, previous!, cached, previous!.SnapshotHeight,
+                            previous.SnapshotHeaderHash, timer, 0, 0, 0);
+                    return GetCoinsChecked(request, previous, key, timer);
+                }
+            }
+            return GetCoinsChecked(request, previous, key, timer);
+        }
+
+        private ApiResponse GetCoinsChecked(GetCoinsRequest request, CoinsCursor? previous,
+            string? key, Stopwatch timer)
+        {
             using var db = coinStore.Open();
             var dbOpenMs = timer.Elapsed.TotalMilliseconds;
             using var transaction = db.BeginTransaction(deferred: true);

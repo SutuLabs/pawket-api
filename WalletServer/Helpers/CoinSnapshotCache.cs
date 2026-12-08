@@ -43,6 +43,17 @@ public sealed class CoinSnapshotCache : IDisposable
                 Environment.TickCount64 + (long)ChainValidationLifetime.TotalMilliseconds);
     }
 
+    public bool TryGetValidationGate(string key, out object gate)
+    {
+        if (cache.TryGetValue(key, out Snapshot? found) && found is not null)
+        {
+            gate = found.ValidationGate;
+            return true;
+        }
+        gate = new object();
+        return false;
+    }
+
     public CoinRecordOutput[] GetOrCreate(string key, Func<ChiaCoinStore.PageRow[]> build)
     {
         if (TryGet(key, out var cached)) return cached;
@@ -71,5 +82,6 @@ public sealed class CoinSnapshotCache : IDisposable
     {
         public CoinRecordOutput[] Rows { get; } = rows;
         public long ValidatedUntil;
+        public object ValidationGate { get; } = new();
     }
 }
