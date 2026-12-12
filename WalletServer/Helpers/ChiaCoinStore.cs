@@ -103,7 +103,7 @@ public sealed class ChiaCoinStore
             WITH candidate AS ({source}), eligible AS (
                 SELECT c.coin_name,c.coin_parent,c.puzzle_hash,c.amount,c.confirmed_index,
                     c.coinbase,c.timestamp,
-                    CASE WHEN c.spent_index=0 OR c.spent_index>$snapshot THEN 0
+                    CASE WHEN c.spent_index<=0 OR c.spent_index>$snapshot THEN 0
                          ELSE c.spent_index END AS effective_spent
                 FROM candidate x JOIN coin_record c ON c.coin_name=x.coin_name
                 WHERE c.confirmed_index<=$snapshot
@@ -156,12 +156,12 @@ public sealed class ChiaCoinStore
             WITH eligible AS (
                 SELECT c.coin_name,c.coin_parent,c.puzzle_hash,c.amount,c.confirmed_index,
                     c.coinbase,c.timestamp,
-                    CASE WHEN c.spent_index=0 OR c.spent_index>$snapshot THEN 0
+                    CASE WHEN c.spent_index<=0 OR c.spent_index>$snapshot THEN 0
                          ELSE c.spent_index END AS effective_spent
                 FROM {from}
                 WHERE {key}=$hash AND c.confirmed_index<=$snapshot
                     AND c.confirmed_index>=$start AND c.confirmed_index<$end
-                    AND ($includeSpent=1 OR c.spent_index=0 OR c.spent_index>$snapshot)
+                    AND ($includeSpent=1 OR c.spent_index<=0 OR c.spent_index>$snapshot)
             ), ordered AS (
                 SELECT *,max(confirmed_index,effective_spent) AS sort_height FROM eligible
             )
@@ -222,7 +222,7 @@ public sealed class ChiaCoinStore
             var amount = ReadAmount(reader.GetFieldValue<byte[]>(0));
             if (amount == 0) continue;
             var spentHeight = reader.GetInt64(1);
-            if (spentHeight != 0 && spentHeight <= snapshotHeight)
+            if (spentHeight > 0 && spentHeight <= snapshotHeight)
             {
                 spent = checked(spent + checked((long)amount));
                 spentCount++;
