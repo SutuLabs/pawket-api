@@ -1,4 +1,5 @@
-﻿using System.Text.RegularExpressions;
+﻿using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Primitives;
 
 namespace WalletServer.Helpers;
@@ -7,9 +8,12 @@ public static class Misc
 {
     public static string GetRealIp(this HttpContext httpContext)
     {
-        if (httpContext.Request.Headers.TryGetValue("X-Real-IP", out var realIp) && !string.IsNullOrWhiteSpace(realIp))
+        foreach (var header in new[] { "CF-Connecting-IP", "X-Real-IP" })
         {
-            return realIp;
+            if (httpContext.Request.Headers.TryGetValue(header, out var value)
+                && value.Count == 1
+                && IPAddress.TryParse(value[0], out var address))
+                return address.ToString();
         }
 
         return httpContext.Connection.RemoteIpAddress?.ToString() ?? "";
