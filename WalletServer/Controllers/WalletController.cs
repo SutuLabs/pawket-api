@@ -14,7 +14,7 @@ using WalletServer.Helpers;
 
 namespace WalletServer.Controllers
 {
-    public class WalletController : ApiHandler
+    public partial class WalletController : ApiHandler
     {
         private readonly ILogger<WalletController> logger;
         private readonly IMemoryCache memoryCache;

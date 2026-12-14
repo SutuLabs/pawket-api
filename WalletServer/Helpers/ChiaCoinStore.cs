@@ -122,6 +122,82 @@ public sealed class ChiaCoinStore
         return rows.ToArray();
     }
 
+    public record MatchedPageRow(PageRow Row, string[] MatchedHashes);
+
+    public MatchedPageRow[] GetNewCoinPage(SqliteConnection db, string[] hashes, string matchBy,
+        uint? afterHeight, uint snapshotHeight, int limit, long? beforeHeight = null,
+        byte[]? beforeCoinId = null, SqliteTransaction? transaction = null)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        var values = new string[hashes.Length];
+        for (var i = 0; i < hashes.Length; i++)
+        {
+            values[i] = $"($h{i})";
+            cmd.Parameters.AddWithValue($"$h{i}", Hex(hashes[i]));
+        }
+        var candidates = matchBy switch
+        {
+            "puzzleHash" => "SELECT c.coin_name,r.hash FROM coin_record c JOIN requested r ON c.puzzle_hash=r.hash",
+            "hint" => "SELECT h.coin_id AS coin_name,r.hash FROM hints h JOIN requested r ON h.hint=r.hash",
+            "both" => "SELECT c.coin_name,r.hash FROM coin_record c JOIN requested r ON c.puzzle_hash=r.hash UNION SELECT h.coin_id,r.hash FROM hints h JOIN requested r ON h.hint=r.hash",
+            _ => throw new ArgumentOutOfRangeException(nameof(matchBy)),
+        };
+        cmd.CommandText = $@"
+            WITH requested(hash) AS (VALUES {string.Join(',', values)}),
+            matches AS ({candidates}), eligible AS (
+                SELECT c.coin_name,c.coin_parent,c.puzzle_hash,c.amount,c.confirmed_index,
+                    CASE WHEN c.spent_index<=0 OR c.spent_index>$snapshot THEN 0 ELSE c.spent_index END effective_spent,
+                    c.coinbase,c.timestamp,m.hash
+                FROM matches m JOIN coin_record c ON c.coin_name=m.coin_name
+                WHERE c.confirmed_index<=$snapshot
+            )
+            SELECT coin_name,coin_parent,puzzle_hash,amount,confirmed_index,effective_spent,
+                coinbase,timestamp,max(confirmed_index,effective_spent) sort_height,
+                group_concat(DISTINCT CASE WHEN hash<>puzzle_hash THEN lower(hex(hash)) END) matched_hashes
+            FROM eligible
+            WHERE ($after IS NULL OR confirmed_index>$after OR effective_spent>$after)
+                AND ($beforeHeight IS NULL OR max(confirmed_index,effective_spent)<$beforeHeight
+                    OR (max(confirmed_index,effective_spent)=$beforeHeight AND coin_name<$beforeCoinId))
+            GROUP BY coin_name ORDER BY sort_height DESC,coin_name DESC LIMIT $limit";
+        cmd.Parameters.AddWithValue("$snapshot", (long)snapshotHeight);
+        cmd.Parameters.AddWithValue("$after", afterHeight.HasValue ? (object)(long)afterHeight.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$beforeHeight", beforeHeight.HasValue ? (object)beforeHeight.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$beforeCoinId", beforeCoinId is null ? DBNull.Value : beforeCoinId);
+        cmd.Parameters.AddWithValue("$limit", limit);
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<MatchedPageRow>();
+        while (reader.Read())
+            rows.Add(new MatchedPageRow(ReadPageRow(reader), reader.IsDBNull(9)
+                ? Array.Empty<string>() : reader.GetString(9).Split(',')));
+        return rows.ToArray();
+    }
+
+    public PageRow[] GetCoinsByIds(SqliteConnection db, string[] coinIds, uint snapshotHeight,
+        SqliteTransaction? transaction = null)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        var parameters = new string[coinIds.Length];
+        for (var i = 0; i < coinIds.Length; i++)
+        {
+            parameters[i] = $"$id{i}";
+            cmd.Parameters.AddWithValue(parameters[i], Hex(coinIds[i]));
+        }
+        cmd.CommandText = $@"
+            SELECT coin_name,coin_parent,puzzle_hash,amount,confirmed_index,
+                CASE WHEN spent_index<=0 OR spent_index>$snapshot THEN 0 ELSE spent_index END,
+                coinbase,timestamp,max(confirmed_index,
+                    CASE WHEN spent_index<=0 OR spent_index>$snapshot THEN 0 ELSE spent_index END)
+            FROM coin_record WHERE coin_name IN ({string.Join(',', parameters)})
+                AND confirmed_index<=$snapshot";
+        cmd.Parameters.AddWithValue("$snapshot", (long)snapshotHeight);
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<PageRow>();
+        while (reader.Read()) rows.Add(ReadPageRow(reader));
+        return rows.ToArray();
+    }
+
     private static PageRow ReadPageRow(SqliteDataReader reader)
     {
         var id = reader.GetFieldValue<byte[]>(0);

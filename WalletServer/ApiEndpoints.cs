@@ -28,6 +28,26 @@ internal static class ApiEndpoints
             .Produces<WalletController.GetCoinsResponse>()
             .Produces<WalletController.CoinError>(409)
             .Produces(400);
+        wallet.MapPost("/coins/by-hashes", (HttpContext context, WalletController handler) =>
+            Execute(context, handler, AotJsonContext.Default.CoinsByHashesRequest,
+                (h, body) => h.GetCoinsByHashes(body)))
+            .Accepts<WalletController.CoinsByHashesRequest>("application/json")
+            .WithSummary("Query coins by puzzle hash or hint with snapshot pagination")
+            .WithDescription("Pass hashes and optional matchBy; use height and headerHash for incremental sync. " +
+                "Continue with nextCursor without changing request fields. Apply pages together after the last page.")
+            .Produces<WalletController.NewCoinsResponse>()
+            .Produces<WalletController.CoinError>(409)
+            .Produces<WalletController.CoinError>(502)
+            .Produces(400);
+        wallet.MapPost("/coins/by-ids", (HttpContext context, WalletController handler) =>
+            Execute(context, handler, AotJsonContext.Default.CoinsByIdsRequest,
+                (h, body) => h.GetCoinsByIds(body)))
+            .Accepts<WalletController.CoinsByIdsRequest>("application/json")
+            .WithSummary("Query coin states and spends by coin ID")
+            .Produces<WalletController.NewCoinsResponse>()
+            .Produces<WalletController.CoinError>(409)
+            .Produces<WalletController.CoinError>(502)
+            .Produces(400);
         wallet.MapPost("/pushtx", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.PushTxRequest, (h, body) => h.PushTx(body)))
             .Accepts<WalletController.PushTxRequest>("application/json")
@@ -87,6 +107,8 @@ internal static class ApiEndpoints
             Results.Json(value, AotJsonContext.Default.GetRecordsResponse, statusCode: obj.StatusCode),
         { Value: WalletController.GetCoinsResponse value } obj =>
             Results.Json(value, AotJsonContext.Default.GetCoinsResponse, statusCode: obj.StatusCode),
+        { Value: WalletController.NewCoinsResponse value } obj =>
+            Results.Json(value, AotJsonContext.Default.NewCoinsResponse, statusCode: obj.StatusCode),
         { Value: WalletController.CoinError value } obj =>
             Results.Json(value, AotJsonContext.Default.CoinError, statusCode: obj.StatusCode),
         { Value: WalletController.PushTxResult value } obj =>

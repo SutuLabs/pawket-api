@@ -7,6 +7,8 @@ using WalletServer.Helpers;
     PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(RecordsRequestBody))]
 [JsonSerializable(typeof(CoinsRequestBody))]
+[JsonSerializable(typeof(WalletController.CoinsByHashesRequest))]
+[JsonSerializable(typeof(WalletController.CoinsByIdsRequest))]
 [JsonSerializable(typeof(WalletController.PushTxRequest))]
 [JsonSerializable(typeof(WalletController.GetParentPuzzleRequest))]
 [JsonSerializable(typeof(WalletController.GetCoinSolutionRequest))]
@@ -16,6 +18,7 @@ using WalletServer.Helpers;
 [JsonSerializable(typeof(WalletController.SpendBundleReq))]
 [JsonSerializable(typeof(WalletController.GetRecordsResponse))]
 [JsonSerializable(typeof(WalletController.GetCoinsResponse))]
+[JsonSerializable(typeof(WalletController.NewCoinsResponse))]
 [JsonSerializable(typeof(WalletController.CoinError))]
 [JsonSerializable(typeof(WalletController.PushTxResult))]
 [JsonSerializable(typeof(WalletController.GetParentPuzzleResponse))]
@@ -28,6 +31,7 @@ using WalletServer.Helpers;
 internal partial class AotJsonContext : JsonSerializerContext;
 
 [JsonSerializable(typeof(WalletController.CoinsCursor))]
+[JsonSerializable(typeof(WalletController.NewCoinsCursor))]
 [JsonSerializable(typeof(WalletController.RecordsCacheKey))]
 [JsonSerializable(typeof(FilePushLog.PushLogLine))]
 internal partial class AotCursorJsonContext : JsonSerializerContext;
