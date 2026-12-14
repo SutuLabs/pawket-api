@@ -1,6 +1,6 @@
 # Pawket 新客户端 API 接入指南
 
-更新日期：2026-12-14。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。两个新 coin 路由按本文的目标契约实施后，再以该入口验收。
+更新日期：2026-12-14。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。
 
 ## 接口清单
 
