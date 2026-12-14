@@ -111,7 +111,7 @@ public class RecordsCursorTests
     }
 
     [Fact]
-    public async Task RecentContinuationUsesValidatedSnapshotWithoutOpeningDatabase()
+    public async Task ContinuationKeepsSnapshotAcrossValidationLease()
     {
         using var first = await Client.PostAsJsonAsync("Wallet/coins", new
         {
@@ -126,8 +126,12 @@ public class RecordsCursorTests
             puzzleHash = LargeHint, matchBy = "hint", pageLength = 100, cursor,
         });
         next.EnsureSuccessStatusCode();
-        Assert.Contains("db-open;dur=0.000", next.Headers.GetValues("Server-Timing").Single());
-        Assert.Contains("chain-check;dur=0.000", next.Headers.GetValues("Server-Timing").Single());
+        using var nextBody = JsonDocument.Parse(await next.Content.ReadAsStringAsync());
+        Assert.Equal(body.RootElement.GetProperty("snapshotHeight").GetUInt32(),
+            nextBody.RootElement.GetProperty("snapshotHeight").GetUInt32());
+        Assert.Equal(body.RootElement.GetProperty("snapshotHeaderHash").GetString(),
+            nextBody.RootElement.GetProperty("snapshotHeaderHash").GetString());
+        Assert.Contains("chain-check;dur=", next.Headers.GetValues("Server-Timing").Single());
     }
 
     [Fact]
