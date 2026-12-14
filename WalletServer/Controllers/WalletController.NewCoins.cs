@@ -70,7 +70,7 @@ public partial class WalletController
         var heightError = CheckNewHeight(request.height, point.Height);
         if (heightError is not null) return heightError;
         if (request.height.HasValue && !string.Equals(
-            coinStore.GetMainChainPoint(db, request.height, tx)?.HeaderHash,
+            coinStore.GetMainChainPoint(db, request.height, tx)?.HeaderHash.Unprefix0x(),
             request.headerHash, StringComparison.OrdinalIgnoreCase))
             return Conflict(new CoinError("height_hash_mismatch"));
 

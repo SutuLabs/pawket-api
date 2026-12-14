@@ -37,6 +37,14 @@ public class NewCoinApiTests
         var hash = root.GetProperty("snapshotHeaderHash").GetString();
         Assert.Equal(64, hash!.Length);
 
+        using var incrementalResponse = await Client.PostAsJsonAsync("Wallet/coins/by-hashes", new
+        {
+            hashes = new[] { Hash }, height, headerHash = hash,
+        });
+        Assert.Equal(200, (int)incrementalResponse.StatusCode);
+        using var incremental = JsonDocument.Parse(await incrementalResponse.Content.ReadAsStringAsync());
+        Assert.Empty(incremental.RootElement.GetProperty("coins").EnumerateArray());
+
         using var byIdResponse = await Client.PostAsJsonAsync("Wallet/coins/by-ids", new
         {
             coinIds = new[] { CoinId }, snapshotHeight = height, snapshotHeaderHash = hash,
