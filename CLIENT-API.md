@@ -12,7 +12,7 @@
 | 继续维护 | `POST /Wallet/offers` | 上传 offer |
 | 继续维护 | `GET /Wallet/network` | 获取网络配置 |
 | 继续维护 | `GET /Misc/prices` | 获取最近一次缓存的 XCH/USD 价格 |
-| 继续维护 | `GET /Misc/taildb` | 获取服务内置的 CAT/Tail 列表 |
+| 已过时，新客户端不要调用 | `GET /Misc/taildb` | 旧 CAT/Tail 列表；未来不再维护 |
 | 继续维护 | `GET /Misc/version` | 获取 API 程序版本 |
 | 准备淘汰，新客户端不要调用 | `POST /Wallet/records` | 旧 coin 查询 |
 | 准备淘汰，新客户端不要调用 | `POST /Wallet/get-puzzle` | 旧 puzzle 查询 |
@@ -149,7 +149,8 @@
 | `POST /Wallet/offers` | JSON `{"offer":"<offer字符串>"}` | 成功为 HTTP 200，响应体为空；失败可能为 400 或 502，文本错误信息 |
 | `GET /Wallet/network` | 无请求体 | JSON：`name`、`prefix`、`chainId`、`symbol`、`decimal`、`explorerUrl`；来自服务端网络配置 |
 | `GET /Misc/prices` | 无请求体 | JSON 数组，元素含 `source`、`from`、`to`、`price`、`time`；当前只提供 XCH→USD，返回的是上次缓存报价 |
-| `GET /Misc/taildb` | 无请求体 | JSON 数组，条目含 `id`、`name`、`code`、`description`、`category`、`uri`；为服务端内置列表 |
 | `GET /Misc/version` | 无请求体 | `text/plain` 版本字符串，例如 `0.0.1.0`，不是 JSON 对象 |
+
+`GET /Misc/taildb` 已过时，未来不再维护；现有路由暂供旧客户端使用，新客户端不要依赖其数据或接入该接口。
 
 `/Wallet/pushtx` 的 `bundle.coin_spends` 为数组；每项的 `coin` 含 `amount`、`parent_coin_info`、`puzzle_hash`，还含 `puzzle_reveal`、`solution`、`confirmed_index`、`spent_index`、`timestamp`。这些字段沿用现有接口的 JSON 命名与结构；客户端应提交有效的已签名 spend bundle。
