@@ -52,7 +52,8 @@ public partial class WalletController
                 !cursor.Hashes.SequenceEqual(hashes, StringComparer.OrdinalIgnoreCase) ||
                 cursor.MatchBy != request.matchBy || cursor.Height != request.height ||
                 !string.Equals(cursor.HeaderHash, request.headerHash, StringComparison.OrdinalIgnoreCase) ||
-                cursor.PageLength != request.pageLength || !ValidNewHex(cursor.SnapshotHeaderHash, 64) ||
+                cursor.PageLength != request.pageLength ||
+                !ValidNewHex(cursor.SnapshotHeaderHash.Unprefix0x(), 64) ||
                 !ValidNewHex(cursor.LastCoinId, 64) || cursor.LastHeight < 0 ||
                 request.height > cursor.SnapshotHeight)
                 return BadRequest("Invalid cursor");
