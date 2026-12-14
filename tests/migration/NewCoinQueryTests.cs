@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
+using System.Text.Json;
+using WalletServer.Controllers;
 using WalletServer.Helpers;
 using Xunit;
 
@@ -7,6 +9,19 @@ namespace WalletBackend.MigrationTests;
 
 public class NewCoinQueryTests
 {
+    [Fact]
+    public void AotRequestMetadataAcceptsKnownFieldsAndRejectsLegacyFields()
+    {
+        var hashes = JsonSerializer.Deserialize("{\"hashes\":[\"" + CoinDatabase.HashA +
+            "\"],\"pageLength\":2}", AotJsonContext.Default.CoinsByHashesRequest);
+        Assert.Equal(2, hashes!.pageLength);
+        var ids = JsonSerializer.Deserialize("{\"coinIds\":[\"" + CoinDatabase.Id1 + "\"]}",
+            AotJsonContext.Default.CoinsByIdsRequest);
+        Assert.Single(ids!.coinIds!);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(
+            "{\"coinIds\":[],\"includeAnalysis\":true}", AotJsonContext.Default.CoinsByIdsRequest));
+    }
+
     [Fact]
     public void HashPagesDeduplicateMatchesAndContinueAtKey()
     {

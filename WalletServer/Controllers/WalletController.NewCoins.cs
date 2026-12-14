@@ -9,16 +9,12 @@ namespace WalletServer.Controllers;
 
 public partial class WalletController
 {
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record CoinsByHashesRequest(string[]? hashes, string matchBy = "puzzleHash",
-        uint? height = null, string? headerHash = null, int pageLength = 100, string? cursor = null)
-    {
-        [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
-    }
+        uint? height = null, string? headerHash = null, int pageLength = 100, string? cursor = null);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record CoinsByIdsRequest(string[]? coinIds, uint? snapshotHeight = null,
-        string? snapshotHeaderHash = null)
-    {
-        [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
-    }
+        string? snapshotHeaderHash = null);
     public sealed record NewCoinRecord(string coinId, string parentCoinId, string puzzleHash,
         string amountHex, uint confirmedBlockIndex, uint spentBlockIndex, bool coinbase, ulong timestamp,
         string? puzzleReveal = null, string? solution = null, string[]? matchedHashes = null);
@@ -36,8 +32,7 @@ public partial class WalletController
             request.matchBy is not ("puzzleHash" or "hint" or "both") ||
             request.pageLength is < 1 or > 1000 ||
             request.height.HasValue != (request.headerHash is not null) ||
-            request.headerHash is not null && !ValidNewHex(request.headerHash, 64) ||
-            request.Extra?.Count > 0)
+            request.headerHash is not null && !ValidNewHex(request.headerHash, 64))
             return BadRequest("Invalid request");
 
         NewCoinsCursor? cursor = null;
@@ -106,8 +101,7 @@ public partial class WalletController
         if (request?.coinIds is not { Length: >= 1 and <= 1000 } ids ||
             ids.Any(id => !ValidNewHex(id, 64)) ||
             request.snapshotHeight.HasValue != (request.snapshotHeaderHash is not null) ||
-            request.snapshotHeaderHash is not null && !ValidNewHex(request.snapshotHeaderHash, 64) ||
-            request.Extra?.Count > 0)
+            request.snapshotHeaderHash is not null && !ValidNewHex(request.snapshotHeaderHash, 64))
             return BadRequest("Invalid request");
         using var db = coinStore.Open();
         using var tx = db.BeginTransaction(deferred: true);
