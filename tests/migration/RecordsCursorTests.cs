@@ -131,7 +131,7 @@ public class RecordsCursorTests
             nextBody.RootElement.GetProperty("snapshotHeight").GetUInt32());
         Assert.Equal(body.RootElement.GetProperty("snapshotHeaderHash").GetString(),
             nextBody.RootElement.GetProperty("snapshotHeaderHash").GetString());
-        Assert.Contains("chain-check;dur=", next.Headers.GetValues("Server-Timing").Single());
+        Assert.Contains("chain-check;dur=", string.Join(",", next.Headers.GetValues("Server-Timing")));
     }
 
     [Fact]
