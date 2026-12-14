@@ -1,6 +1,6 @@
 # Storage migration design and verification
 
-Updated 2026-12-12. This is the single current migration design document. The frozen old implementation and its snapshots remain in `tests/baseline` as historical evidence, not as a specification for removed features. The replacement was first verified in the isolated test environment and then deployed to the user-authorized `jpu9020` host.
+Updated 2026-12-14. This is the current server migration design document; [CLIENT-API.md](../../CLIENT-API.md) is the new-client integration guide. The frozen old implementation and its snapshots remain in `tests/baseline` as historical evidence, not as a specification for removed features. The replacement was first verified in the isolated test environment and then deployed to the user-authorized `jpu9020` host.
 
 ## Objective and data sources
 
@@ -9,6 +9,8 @@ Remove the API's large PostgreSQL chain tables and Syncer dependency. Ordinary w
 Chia 2.7.5 on `jpu9020` contains an unspent coin with `coin_record.spent_index=-1`; its official RPC returns `spent=false` and `spent_block_index=0`. Both SQLite `0` and negative values are therefore treated as unspent in the coin snapshot, legacy page, and balance paths. A regression test covers all three paths.
 
 `/Wallet/get-puzzle`, `/Wallet/get-coin-solution`, and `/Wallet/get-block` use Chia RPC. `/Misc/prices` retains only a small local SQLite latest-value cache. `/Wallet/pushtx` keeps its Chia RPC behavior and writes diagnostic data to a local rotating JSONL log. `/Wallet/offers`, `/Wallet/network`, `/Misc/taildb`, and `/Misc/version` keep their existing external/config/file behavior, without PostgreSQL construction. All `/Name/*`, all `/Inscription/*`, and `/Wallet/analysis` are removed; their baseline snapshots are not migration gates. The old Syncer remains in the repository for reference but is not built or started by the API deployment script.
+
+For new clients, `/Wallet/records`, `/Wallet/get-puzzle`, `/Wallet/get-coin-solution`, and `/Wallet/get-block` are deprecated and must not be used. Their routes currently remain for existing clients. The other seven current routes continue to be maintained; see the client guide for the authoritative client-facing list.
 
 ## Records contract
 

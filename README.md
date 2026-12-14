@@ -14,6 +14,8 @@ Here is the backend for [Pawket](https://pawket.app/)/Extension/[Mixch](https://
 
 Pawket is a comprehensive software that supporting the Chia eco-system, including wallet, developer tool, command line, extension and so on.
 
+New client integrations: [CLIENT-API.md](CLIENT-API.md).
+
 NOTE: The Github repo is mirrored periodically from Azure DevOps.
 
 # License 
