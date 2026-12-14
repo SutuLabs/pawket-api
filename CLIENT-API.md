@@ -1,6 +1,6 @@
 # Pawket 新客户端 API 接入指南
 
-更新日期：2026-12-14。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。路径均相对于 API 根地址，POST 使用 `Content-Type: application/json`。
+更新日期：2026-12-14。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。两个新 coin 路由按本文的目标契约实施后，再以该入口验收。
 
 ## 接口清单
 
@@ -25,7 +25,7 @@
 
 - 统一称为 **coin ID**：字段使用 `coinId`、`coinIds`、`parentCoinId`，不再使用 `coinName`、`name` 或 Base64 形式的 ID。
 - 所有十六进制字符串**不带 `0x` 前缀**。coin ID、puzzle hash、hint 值、区块头 hash 固定为 64 位；`puzzleReveal`、`solution` 是长度可变的序列化 CLVM 十六进制。请求可用大小写十六进制，响应统一小写；请求中的 `0x` 前缀不合法。此规则只适用于两个新 coin 接口，其他继续维护的接口沿用原有格式。
-- `amount` 是 mojo 数量的**无符号十六进制字符串**，不是 JSON 数字。使用最短的完整字节表示：偶数位，无多余前导 `00`，零为 `"00"`，128 为 `"80"`。客户端应以大整数解析，如 JavaScript `BigInt("0x" + amount)`，不要用 `Number` 保存 mojo。
+- `amountHex` 是 mojo 数量的**无符号十六进制字符串**，不是 JSON 数字。使用最短的完整字节表示：偶数位，无多余前导 `00`，零为 `"00"`，128 为 `"80"`。客户端应以大整数解析，如 JavaScript `BigInt("0x" + amountHex)`，不要用 `Number` 保存 mojo。
 - `spentBlockIndex == 0` 表示截至响应快照未花费，`> 0` 表示已花费；不另传 `spent` 布尔值。数据库中的 `-1` 等未花费哨兵值在响应中统一为 `0`。
 - 已花费 coin 在记录**平级**返回非空 `puzzleReveal`、`solution`；未花费 coin 不返回这两个字段。二者必须对应返回的 `spentBlockIndex`，不得用空字符串代替缺失数据。
 - 成功响应的 `snapshotHeight`、`snapshotHeaderHash` 标明本次所有 coin 状态所属的同一个主链快照。
@@ -37,7 +37,7 @@
   "coinId": "49d86d00f54860ec6f08b60203537a572b7525e1f81e6a6813ce55083f487fe4",
   "parentCoinId": "fc788c6963b693ab5a40f618974360fa7c5cc16420cd0d6cd05b8fbd4dd530ab",
   "puzzleHash": "0eb720d9195ffe59684b62b12d54791be7ad3bb6207f5eb92e0e1b40ecbc1155",
-  "amount": "01",
+  "amountHex": "01",
   "confirmedBlockIndex": 2717527,
   "spentBlockIndex": 2717527,
   "coinbase": false,
@@ -47,7 +47,7 @@
 }
 ```
 
-`confirmedBlockIndex` 与 `spentBlockIndex` 是客户端链重组回滚所需的高度。`timestamp` 是 Unix 秒数，客户端自行转换日期。不返回重复的 `amountHex`、金额属性对象、`dateTimestamp`、`balance`、`balanceInfo`、`coinType` 或 `analysis`。余额由客户端对持有的未花费 coin 求和；分类与 DID 分析不属于这两个接口。
+`confirmedBlockIndex` 与 `spentBlockIndex` 是客户端链重组回滚所需的高度。`timestamp` 是 Unix 秒数，客户端自行转换日期。不返回重复的数值 `amount`、金额属性对象、`dateTimestamp`、`balance`、`balanceInfo`、`coinType` 或 `analysis`。余额由客户端对持有的未花费 coin 求和；分类与 DID 分析不属于这两个接口。
 
 ## `POST /Wallet/coins/by-hashes`
 
@@ -81,7 +81,7 @@
     "coinId": "49d86d00f54860ec6f08b60203537a572b7525e1f81e6a6813ce55083f487fe4",
     "parentCoinId": "fc788c6963b693ab5a40f618974360fa7c5cc16420cd0d6cd05b8fbd4dd530ab",
     "puzzleHash": "0eb720d9195ffe59684b62b12d54791be7ad3bb6207f5eb92e0e1b40ecbc1155",
-    "amount": "01",
+    "amountHex": "01",
     "confirmedBlockIndex": 2717527,
     "spentBlockIndex": 0,
     "coinbase": false,
