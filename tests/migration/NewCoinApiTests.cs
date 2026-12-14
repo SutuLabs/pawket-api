@@ -26,13 +26,11 @@ public class NewCoinApiTests
         using var first = JsonDocument.Parse(await firstResponse.Content.ReadAsStringAsync());
         var root = first.RootElement;
         var coin = Assert.Single(root.GetProperty("coins").EnumerateArray());
-        Assert.Equal(CoinId, coin.GetProperty("coinId").GetString());
-        Assert.Equal("01", coin.GetProperty("amountHex").GetString());
-        Assert.True(coin.GetProperty("spentBlockIndex").GetUInt32() > 0);
+        var firstId = coin.GetProperty("coinId").GetString();
+        Assert.Equal(64, firstId!.Length);
+        Assert.False(coin.GetProperty("amountHex").GetString()!.StartsWith("0x"));
         Assert.False(coin.TryGetProperty("spent", out _));
         Assert.False(coin.TryGetProperty("matchedHashes", out _));
-        Assert.False(coin.GetProperty("puzzleReveal").GetString()!.StartsWith("0x"));
-        Assert.False(coin.GetProperty("solution").GetString()!.StartsWith("0x"));
         var height = root.GetProperty("snapshotHeight").GetUInt32();
         var hash = root.GetProperty("snapshotHeaderHash").GetString();
         Assert.Equal(64, hash!.Length);
@@ -43,17 +41,23 @@ public class NewCoinApiTests
         });
         Assert.Equal(200, (int)incrementalResponse.StatusCode);
         using var incremental = JsonDocument.Parse(await incrementalResponse.Content.ReadAsStringAsync());
-        Assert.Empty(incremental.RootElement.GetProperty("coins").EnumerateArray());
+        Assert.All(incremental.RootElement.GetProperty("coins").EnumerateArray(), change =>
+            Assert.True(change.GetProperty("confirmedBlockIndex").GetUInt32() > height ||
+                change.GetProperty("spentBlockIndex").GetUInt32() > height));
 
         using var byIdResponse = await Client.PostAsJsonAsync("Wallet/coins/by-ids", new
         {
-            coinIds = new[] { CoinId }, snapshotHeight = height, snapshotHeaderHash = hash,
+            coinIds = new[] { firstId, CoinId }, snapshotHeight = height, snapshotHeaderHash = hash,
         });
         Assert.Equal(200, (int)byIdResponse.StatusCode);
         using var byId = JsonDocument.Parse(await byIdResponse.Content.ReadAsStringAsync());
-        var same = Assert.Single(byId.RootElement.GetProperty("coins").EnumerateArray());
-        Assert.Equal(coin.GetProperty("puzzleReveal").GetString(), same.GetProperty("puzzleReveal").GetString());
-        Assert.Equal(coin.GetProperty("solution").GetString(), same.GetProperty("solution").GetString());
+        var returned = byId.RootElement.GetProperty("coins").EnumerateArray().ToArray();
+        Assert.Equal(coin.GetRawText(), returned[0].GetRawText());
+        var spent = returned.Single(record => record.GetProperty("coinId").GetString() == CoinId);
+        Assert.Equal("01", spent.GetProperty("amountHex").GetString());
+        Assert.True(spent.GetProperty("spentBlockIndex").GetUInt32() > 0);
+        Assert.False(spent.GetProperty("puzzleReveal").GetString()!.StartsWith("0x"));
+        Assert.False(spent.GetProperty("solution").GetString()!.StartsWith("0x"));
 
         var cursor = root.GetProperty("nextCursor").GetString();
         using var nextResponse = await Client.PostAsJsonAsync("Wallet/coins/by-hashes", new
@@ -64,7 +68,7 @@ public class NewCoinApiTests
         using var next = JsonDocument.Parse(await nextResponse.Content.ReadAsStringAsync());
         Assert.Equal(height, next.RootElement.GetProperty("snapshotHeight").GetUInt32());
         Assert.Equal(hash, next.RootElement.GetProperty("snapshotHeaderHash").GetString());
-        Assert.NotEqual(CoinId, Assert.Single(next.RootElement.GetProperty("coins").EnumerateArray())
+        Assert.NotEqual(firstId, Assert.Single(next.RootElement.GetProperty("coins").EnumerateArray())
             .GetProperty("coinId").GetString());
     }
 
