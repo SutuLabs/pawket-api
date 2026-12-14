@@ -16,8 +16,11 @@ public class NewCoinQueryTests
             "both", null, 20, 2);
         Assert.Equal(2, first.Length);
         Assert.Equal(2, first.Select(x => Convert.ToHexString(x.Row.CoinId)).Distinct().Count());
-        var matched = Assert.Single(first.Where(x => x.Row.Record.Coin.PuzzleHash.EndsWith(
-            CoinDatabase.HashA, StringComparison.OrdinalIgnoreCase)));
+        var matching = first.Where(x => x.Row.Record.Coin.PuzzleHash.EndsWith(
+            CoinDatabase.HashA, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Assert.True(matching.Length == 1,
+            string.Join(";", first.Select(x => $"{Convert.ToHexString(x.Row.CoinId)}:{x.Row.Record.Coin.PuzzleHash}:{x.Row.SortHeight}")));
+        var matched = matching[0];
         Assert.Equal([CoinDatabase.HashB.ToLowerInvariant()], matched.MatchedHashes);
         var next = fixture.Store.GetNewCoinPage(db, [CoinDatabase.HashA, CoinDatabase.HashB],
             "both", null, 20, 2, first[^1].Row.SortHeight, first[^1].Row.CoinId);
