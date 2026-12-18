@@ -43,6 +43,8 @@ builder.Services.AddSingleton<ChainPointCache>();
 builder.Services.AddSingleton<CoinSnapshotCache>();
 builder.Services.AddSingleton<ChiaRpcClient>();
 builder.Services.AddSingleton<ChiaWalletData>();
+builder.Services.AddSingleton<BlockNoticeService>();
+builder.Services.AddHostedService(services => services.GetRequiredService<BlockNoticeService>());
 builder.Services.AddSingleton<OnlineCounter>();
 
 builder.Services.AddResponseCompression(options =>

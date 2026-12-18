@@ -37,6 +37,19 @@ public sealed class ChiaRpcClient : IDisposable
         return peak.ValueKind == JsonValueKind.Null ? 0 : peak.GetProperty("height").GetInt64();
     }
 
+    public async Task<BlockNotice[]> GetBlockNotices(uint start, uint end,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await Post("get_block_records",
+            JsonSerializer.Serialize(new BlocksRpcRequest(start, end), ChiaRpcJsonContext.Default.BlocksRpcRequest),
+            cancellationToken);
+        return response.RootElement.GetProperty("block_records").EnumerateArray().Select(record =>
+            new BlockNotice(record.GetProperty("height").GetUInt32(),
+                record.GetProperty("timestamp").ValueKind == JsonValueKind.Null ? 0 : 1,
+                record.GetProperty("header_hash").GetString() ?? throw new JsonException("Missing block hash")))
+            .ToArray();
+    }
+
     public async Task<CoinRecord[]> GetCoinRecordsByNames(string[] names, uint? startHeight,
         uint? endHeight, CancellationToken cancellationToken = default)
     {

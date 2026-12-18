@@ -9,6 +9,10 @@ internal static class ApiEndpoints
     public static void Map(WebApplication app)
     {
         var wallet = app.MapGroup("/Wallet");
+        wallet.MapGet("/blocks/stream", StreamBlocks)
+            .WithSummary("Subscribe to new main-chain block notices via SSE")
+            .WithDescription("Each block event contains h (height) and t (1 for a transaction block, otherwise 0). " +
+                "Reconnect and reconcile the coin snapshot after an interruption. No event replay is provided.");
         wallet.MapPost("/records", (HttpContext context, WalletController handler) =>
             Execute(context, handler, AotJsonContext.Default.RecordsRequestBody,
                 (h, body) => h.GetRecords(body.ToRequest())))
@@ -82,6 +86,43 @@ internal static class ApiEndpoints
         misc.MapGet("/prices", (MiscController handler) => Render(handler.GetPrice()));
         misc.MapGet("/taildb", (MiscController handler) => Render(handler.GetTailDb()));
         misc.MapGet("/version", (MiscController handler) => Render(handler.GetVersion()));
+    }
+
+    private static async Task StreamBlocks(HttpContext context, BlockNoticeService notices)
+    {
+        context.Response.ContentType = "text/event-stream";
+        context.Response.Headers.CacheControl = "no-cache, no-transform";
+        context.Response.Headers["X-Accel-Buffering"] = "no";
+        var reader = notices.Subscribe(out var unsubscribe);
+        try
+        {
+            await context.Response.WriteAsync(": connected\n\n", context.RequestAborted);
+            await context.Response.Body.FlushAsync(context.RequestAborted);
+            while (!context.RequestAborted.IsCancellationRequested)
+            {
+                using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                heartbeat.CancelAfter(TimeSpan.FromSeconds(15));
+                bool ready;
+                try { ready = await reader.WaitToReadAsync(heartbeat.Token); }
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+                {
+                    await context.Response.WriteAsync(": keepalive\n\n", context.RequestAborted);
+                    await context.Response.Body.FlushAsync(context.RequestAborted);
+                    continue;
+                }
+                if (!ready) break;
+                while (reader.TryRead(out var notice))
+                {
+                    await context.Response.WriteAsync("event: block\ndata: ", context.RequestAborted);
+                    await System.Text.Json.JsonSerializer.SerializeAsync(context.Response.Body, notice,
+                        AotJsonContext.Default.BlockNotice, context.RequestAborted);
+                    await context.Response.WriteAsync("\n\n", context.RequestAborted);
+                }
+                await context.Response.Body.FlushAsync(context.RequestAborted);
+            }
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+        finally { unsubscribe(); }
     }
 
     private static async Task<IResult> Execute<T>(HttpContext context, WalletController handler,
