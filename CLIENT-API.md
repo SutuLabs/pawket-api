@@ -1,6 +1,6 @@
 # Pawket 新客户端 API 接入指南
 
-更新日期：2026-12-14。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。
+更新日期：2026-12-18。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。标记为“设计待实现”的接口目前尚不能在测试入口调用。
 
 ## 接口清单
 
@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 继续维护 | `POST /Wallet/coins/by-hashes` | 按 puzzle hash、hint 或两者查询；全量和增量同步、分页、重组恢复 |
 | 继续维护 | `POST /Wallet/coins/by-ids` | 按 coin ID 批量查询状态和已花费时的 puzzle/solution |
+| 设计待实现 | `GET /Wallet/blocks/stream` | 实时通知新区块高度及是否为交易区块 |
 | 继续维护 | `POST /Wallet/pushtx` | 提交交易 |
 | 继续维护 | `POST /Wallet/offers` | 上传 offer |
 | 继续维护 | `GET /Wallet/network` | 获取网络配置 |
@@ -116,6 +117,20 @@
 默认查询最新快照。如需与先前取得的 `by-hashes` 结果严格对齐，可在请求中**成对**加入 `snapshotHeight`、`snapshotHeaderHash`，按这个仍在当前主链上的快照查询：该高度之后确认的 coin 不返回；该高度之后才花费的 coin 返回 `spentBlockIndex:0`，且不返回 puzzle reveal、solution。响应仍带实际使用的快照高度和 hash。
 
 `by-ids` 不接受 `hashes`、`matchBy`、`height`、`headerHash`、`pageLength`、`cursor` 等 `by-hashes` 专用字段。
+
+## `GET /Wallet/blocks/stream`（设计待实现）
+
+客户端使用 SSE 订阅区块通知。请求不带高度、链点或请求体；服务端响应 `Content-Type: text/event-stream`。每当本服务观察到 Chia 主链新增区块，就发送一条 `block` 事件，交易区块与非交易区块都发送：
+
+```text
+event: block
+data: {"h":9709747,"t":1}
+
+```
+
+`h` 是区块高度；`t` 为数字 `1` 表示 Chia 交易区块，`0` 表示非交易区块。事件只通知客户端有区块变化，不包含 coin、区块头 hash 或交易详情；客户端需要数据时调用相应查询接口。客户端不能仅凭 `t:1` 判断该区块有与自己有关的 coin 变化。
+
+此订阅不保证历史消息补发。首次连接和断线重连后，客户端应通过现有 coin 同步流程核对自己的已完成链点，补齐连接前或断线期间遗漏的变化。收到高度跳跃、重复或回退时，也应重新查询链状态并按“客户端同步与重组”一节处理；同一高度的通知不代表相同区块。SSE 连接期间服务端可发送注释心跳，客户端忽略即可。客户端不得把通知高度直接当作已完成同步的 checkpoint。
 
 ## 接口验收要点
 
