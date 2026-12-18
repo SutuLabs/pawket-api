@@ -1,6 +1,6 @@
 # Pawket 新客户端 API 接入指南
 
-更新日期：2026-12-18。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。标记为“设计待实现”的接口目前尚不能在测试入口调用。
+更新日期：2026-12-18。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。
 
 ## 接口清单
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 继续维护 | `POST /Wallet/coins/by-hashes` | 按 puzzle hash、hint 或两者查询；全量和增量同步、分页、重组恢复 |
 | 继续维护 | `POST /Wallet/coins/by-ids` | 按 coin ID 批量查询状态和已花费时的 puzzle/solution |
-| 设计待实现 | `GET /Wallet/blocks/stream` | 实时通知新区块高度及是否为交易区块 |
+| 继续维护 | `GET /Wallet/blocks/stream` | 实时通知新区块高度及是否为交易区块 |
 | 继续维护 | `POST /Wallet/pushtx` | 提交交易 |
 | 继续维护 | `POST /Wallet/offers` | 上传 offer |
 | 继续维护 | `GET /Wallet/network` | 获取网络配置 |
@@ -118,7 +118,7 @@
 
 `by-ids` 不接受 `hashes`、`matchBy`、`height`、`headerHash`、`pageLength`、`cursor` 等 `by-hashes` 专用字段。
 
-## `GET /Wallet/blocks/stream`（设计待实现）
+## `GET /Wallet/blocks/stream`
 
 客户端使用 SSE 订阅区块通知。请求不带高度、链点或请求体；服务端响应 `Content-Type: text/event-stream`。每当本服务观察到 Chia 主链新增区块，就发送一条 `block` 事件，交易区块与非交易区块都发送：
 
