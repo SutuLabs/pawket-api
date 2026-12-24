@@ -124,9 +124,27 @@ public sealed class ChiaRpcClient : IDisposable
     private async Task<JsonDocument> Post(string command, string body, CancellationToken cancellationToken)
     {
         using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        using var response = await http.PostAsync(command, content, cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Post, command) { Content = content };
+        var poolCommand = command.StartsWith("get_mempool", StringComparison.Ordinal) || command == "get_all_mempool_tx_ids";
+        using var response = poolCommand
+            ? await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            : await http.PostAsync(command, content, cancellationToken);
         response.EnsureSuccessStatusCode();
-        var raw = await response.Content.ReadAsStringAsync(cancellationToken);
+        string raw;
+        if (poolCommand)
+        {
+            const int limit = 16 * 1024 * 1024;
+            await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[16384]; int read;
+            while ((read = await input.ReadAsync(chunk, cancellationToken)) > 0)
+            {
+                if (buffer.Length + read > limit) throw new InvalidDataException("Mempool RPC response limit exceeded");
+                buffer.Write(chunk, 0, read);
+            }
+            raw = Encoding.UTF8.GetString(buffer.GetBuffer(), 0, checked((int)buffer.Length));
+        }
+        else raw = await response.Content.ReadAsStringAsync(cancellationToken);
         var document = JsonDocument.Parse(raw);
         if (document.RootElement.TryGetProperty("success", out var success) && !success.GetBoolean())
         {

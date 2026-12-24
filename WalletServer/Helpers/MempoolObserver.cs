@@ -173,10 +173,17 @@ public sealed class MempoolObserver(ChiaRpcClient rpc, ChiaCoinStore store,
                     foreach (var old in cache.Keys.Where(x => !ids.Contains(x)).ToArray()) cache.Remove(old);
                     // One observer, at most four concurrent upstream details calls.
                     var added = new System.Collections.Concurrent.ConcurrentBag<PoolTransaction>();
+                    var loadedCoins = cache.Values.Sum(x => (long)x.Creates.Length + x.Spends.Length);
                     await Parallel.ForEachAsync(ids.Where(x => !cache.ContainsKey(x)),
                         new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = timeout.Token }, async (id, token) =>
                         {
-                            try { added.Add(await rpc.GetMempoolTransaction(id, token)); }
+                            try
+                            {
+                                var item = await rpc.GetMempoolTransaction(id, token);
+                                if (Interlocked.Add(ref loadedCoins, item.Creates.Length + item.Spends.Length) > 200000)
+                                    throw new InvalidDataException("Mempool coin limit exceeded");
+                                added.Add(item);
+                            }
                             catch (ChiaRpcException) { /* Reconcile membership below before accepting an incomplete view. */ }
                         });
                     foreach (var tx in added) cache[tx.Id] = tx;
