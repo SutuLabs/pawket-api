@@ -1,11 +1,12 @@
 # Pawket 新客户端 API 接入指南
 
-更新日期：2026-12-18。本文定义新客户端使用的接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。
+更新日期：2026-12-24。本文定义新客户端使用的 HTTP 接口契约，供前端开发及接口验收使用。测试入口为 `https://apijpu.pawket.app/`；路径均相对于该根地址，POST 使用 `Content-Type: application/json`。统一 WebSocket 查询、coin/mempool 订阅及断线恢复见独立的 [WebSocket API 接入文档](WEBSOCKET-API.md)。
 
 ## 接口清单
 
 | 状态 | 方法与路径 | 用途 |
 | --- | --- | --- |
+| 继续维护 | `GET /Wallet/ws`（WebSocket 升级） | 统一查询、交易提交及 coin/mempool/区块订阅，见独立接入文档 |
 | 继续维护 | `POST /Wallet/coins/by-hashes` | 按 puzzle hash、hint 或两者查询；全量和增量同步、分页、重组恢复 |
 | 继续维护 | `POST /Wallet/coins/by-ids` | 按 coin ID 批量查询状态和已花费时的 puzzle/solution |
 | 继续维护 | `GET /Wallet/blocks/stream` | 实时通知新区块高度及是否为交易区块 |
