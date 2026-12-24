@@ -165,6 +165,16 @@ public class WalletWebSocketTests
             } while (!frame.EndOfMessage);
             return JsonDocument.Parse(stream.ToArray());
         }
+        async Task<JsonDocument> Reply(int expected)
+        {
+            while (true)
+            {
+                var message = await Receive();
+                if (message.RootElement.TryGetProperty("id", out var id))
+                { Assert.Equal(expected, id.GetInt32()); return message; }
+                message.Dispose(); // Notifications can legitimately interleave with query responses.
+            }
+        }
         await Send("{\"id\":1,\"method\":\"version.get\"}");
         await Send("{\"id\":2,\"method\":\"network.get\"}");
         var ids = new HashSet<int>();
@@ -209,7 +219,7 @@ public class WalletWebSocketTests
         }
         using (var ready = await Receive()) Assert.Equal("mempool.ready", ready.RootElement.GetProperty("event").GetString());
         await Send("{\"id\":7,\"method\":\"coins.byIds\",\"params\":{\"coinIds\":[\"" + new string('0',64) + "\"]}}");
-        using (var coins = await Receive())
+        using (var coins = await Reply(7))
         {
             Assert.Equal(7, coins.RootElement.GetProperty("id").GetInt32());
             var result = coins.RootElement.GetProperty("result");
@@ -217,13 +227,13 @@ public class WalletWebSocketTests
             Assert.Empty(result.GetProperty("coins").EnumerateArray());
         }
         await Send("{\"id\":8,\"method\":\"offers.upload\",\"params\":{\"offer\":\"\"}}");
-        using (var invalid = await Receive()) Assert.Equal("invalid_request", invalid.RootElement.GetProperty("error").GetProperty("code").GetString());
+        using (var invalid = await Reply(8)) Assert.Equal("invalid_request", invalid.RootElement.GetProperty("error").GetProperty("code").GetString());
         await Send("{\"id\":9,\"method\":\"tx.push\",\"params\":{}}");
-        using (var invalid = await Receive()) Assert.True(invalid.RootElement.TryGetProperty("error", out _));
+        using (var invalid = await Reply(9)) Assert.True(invalid.RootElement.TryGetProperty("error", out _));
         await Send("{\"id\":10,\"method\":\"unknown\"}");
-        using (var invalid = await Receive()) Assert.Equal("unknown_method", invalid.RootElement.GetProperty("error").GetProperty("code").GetString());
+        using (var invalid = await Reply(10)) Assert.Equal("unknown_method", invalid.RootElement.GetProperty("error").GetProperty("code").GetString());
         await Send("{\"id\":11,\"method\":\"blocks.subscribe\"}");
-        using (var response = await Receive()) Assert.Equal(11, response.RootElement.GetProperty("id").GetInt32());
+        using (var response = await Reply(11)) Assert.Equal(11, response.RootElement.GetProperty("id").GetInt32());
         while (true)
         {
             using var response = await Receive(); var root = response.RootElement;
