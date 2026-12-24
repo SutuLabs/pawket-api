@@ -95,12 +95,21 @@ public class WalletWebSocketTests
         await Send("{\"id\":5,\"method\":\"subscriptions.cancel\",\"params\":{\"subscription\":\"" + subscription + "\"}}");
         using (var missing = await Receive())
             Assert.Equal("subscription_not_found", missing.RootElement.GetProperty("error").GetProperty("code").GetString());
-        await Send("{\"id\":6,\"method\":\"coins.subscribe\",\"params\":{\"coinIds\":[\"" + new string('0',64) + "\"],\"sources\":[\"mempool\"]}}");
+        var fixtureHash = Environment.GetEnvironmentVariable("PAWKET_POOL_HASH");
+        var fixtureId = Environment.GetEnvironmentVariable("PAWKET_POOL_COIN_ID");
+        var matchBy = Environment.GetEnvironmentVariable("PAWKET_POOL_MATCH_BY") ?? "both";
+        var poolParams = fixtureHash is null
+            ? "\"coinIds\":[\"" + (fixtureId ?? new string('0',64)) + "\"]"
+            : "\"hashes\":[\"" + fixtureHash + "\"],\"matchBy\":\"" + matchBy + "\"";
+        await Send("{\"id\":6,\"method\":\"coins.subscribe\",\"params\":{" + poolParams + ",\"sources\":[\"mempool\"]}}");
         using (var response = await Receive()) Assert.Equal(6, response.RootElement.GetProperty("id").GetInt32());
         using (var snapshot = await Receive())
         {
             Assert.Equal("mempool.snapshot", snapshot.RootElement.GetProperty("event").GetString());
-            Assert.Empty(snapshot.RootElement.GetProperty("data").GetProperty("items").EnumerateArray());
+            var items = snapshot.RootElement.GetProperty("data").GetProperty("items").EnumerateArray().ToArray();
+            if (fixtureId is null) Assert.Empty(items);
+            else Assert.Contains(items.SelectMany(x => x.GetProperty("creates").EnumerateArray()
+                .Concat(x.GetProperty("spends").EnumerateArray())), coin => coin.GetProperty("coinId").GetString() == fixtureId);
         }
         using (var ready = await Receive()) Assert.Equal("mempool.ready", ready.RootElement.GetProperty("event").GetString());
         await Send("{\"id\":7,\"method\":\"coins.byIds\",\"params\":{\"coinIds\":[\"" + new string('0',64) + "\"]}}");
