@@ -236,9 +236,8 @@ internal static class WalletWebSocket
 
         private async Task Observe()
         {
-            var observer = context.RequestServices.GetRequiredService<MempoolObserver>();
-            var chainChanges = context.RequestServices.GetRequiredService<ChainChangeCache>();
-            var blocks = context.RequestServices.GetRequiredService<BlockNoticeService>().Subscribe(out var unsubscribe);
+            var notifications = context.RequestServices.GetRequiredService<IWalletNotifications>();
+            var blocks = notifications.SubscribeBlocks(out var unsubscribe);
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
             try
             {
@@ -249,9 +248,9 @@ internal static class WalletWebSocket
                         while (blocks.TryRead(out var block))
                             foreach (var sub in subscriptions.Values)
                                 if (sub.Filter is null) Event(sub, "block", new JsonObject { ["h"] = block.Height, ["t"] = block.IsTransactionBlock });
-                                else if (sub.Filter.Chain && chainChanges.Matches(block, sub.Filter))
+                                else if (sub.Filter.Chain && notifications.Matches(block, sub.Filter))
                                     Event(sub, "chain.changed", new JsonObject { ["h"] = block.Height });
-                        var snapshot = observer.Current;
+                        var snapshot = notifications.Pool;
                         foreach (var sub in subscriptions.Values.Where(x => x.Filter?.Pool == true && !x.PoolStopped))
                         {
                             if (snapshot is null)

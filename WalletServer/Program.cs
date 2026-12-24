@@ -47,6 +47,7 @@ builder.Services.AddSingleton<BlockNoticeService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<BlockNoticeService>());
 builder.Services.AddSingleton<MempoolObserver>();
 builder.Services.AddSingleton<ChainChangeCache>();
+builder.Services.AddSingleton<IWalletNotifications, WalletNotifications>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MempoolObserver>());
 builder.Services.AddSingleton<OnlineCounter>();
 
