@@ -12,7 +12,7 @@
 {"id":1,"method":"coins.byHashes","params":{"hashes":["<64位十六进制hash>"],"matchBy":"both","pageLength":100}}
 ```
 
-成功响应包含原请求 `id` 和 `result`，失败响应包含原请求 `id` 和 `error`，两者互斥：
+成功响应包含原请求 `id` 和非 null 的 `result`，失败响应包含原请求 `id` 和 `error`，两者互斥。没有业务数据的操作也返回明确的结果对象，不使用 `result:null`：
 
 ```json
 {"id":1,"result":{"snapshotHeight":9730000,"snapshotHeaderHash":"<64位十六进制hash>","coins":[]}}
@@ -38,10 +38,22 @@
 | `network.get` | 返回 `/Wallet/network` 的网络配置 |
 | `version.get` | 返回程序版本及 WebSocket 协议版本：`{"apiVersion":"…","protocolVersion":1}` |
 | `tx.push` | 提交交易，参数与结果复用 `/Wallet/pushtx` |
-| `offers.upload` | 上传 offer，参数复用 `/Wallet/offers`，成功返回 `result:null` |
-| `subscriptions.cancel` | 参数 `{"subscription":"s1"}`，成功返回 `result:null`；取消不存在的订阅也视为成功 |
+| `offers.upload` | 上传 offer，参数复用 `/Wallet/offers`，成功返回 `result:{"uploaded":true}` |
+| `subscriptions.cancel` | 参数 `{"subscription":"s1"}`，成功返回 `result:{"subscription":"s1","canceled":true}`；订阅不存在则返回 `subscription_not_found` 错误 |
 
 无参数的方法可省略 `params`。不引入已过时的 records、get-block、taildb 等接口。HTTP 与 WebSocket 应共用业务服务、查询限制、价格缓存和 Chia RPC 实现。
+
+取消订阅必须区分实际取消与不存在，示例：
+
+```json
+{"id":4,"result":{"subscription":"s1","canceled":true}}
+```
+
+```json
+{"id":5,"error":{"code":"subscription_not_found","message":"Subscription does not exist on this connection."}}
+```
+
+订阅标识仅在所属连接有效；不存在、已取消或来自其他连接的标识均返回 `subscription_not_found`。重复取消不再视为成功。取消成功响应之后，服务端不再发送该订阅的新事件；响应之前已发出的在途事件由客户端忽略。
 
 ## 字段与主链查询
 
@@ -153,6 +165,7 @@ mempool 内容不写入已确认 coin 的确认/花费高度。移出池不代�
 
 - 查询方法与相应 HTTP 接口业务结果一致，AOT JSON 序列化保持字段与金额格式。
 - 并发请求响应按 id 对应；订阅响应、初始快照、ready、增删顺序正确。
+- 操作成功返回明确结果对象；取消存在的订阅返回 canceled，取消不存在或已取消的订阅返回 subscription_not_found。
 - puzzle hash、hint、coin ID 匹配及跨条件去重正确，花费 coin 的历史 hint 能匹配。
 - 100 条成功、101 条明确报错，不分页，不截断伪装完整；运行期间越限行为一致。
 - 交易创建、花费、池内创建后花费、移出池、区块确认及重组均不污染已确认状态。
