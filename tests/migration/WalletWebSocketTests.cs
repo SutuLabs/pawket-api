@@ -7,6 +7,7 @@ using Xunit.Abstractions;
 
 namespace WalletBackend.MigrationTests;
 
+[Collection("Wallet WebSocket")]
 public class WalletWebSocketTests
 {
     private readonly ITestOutputHelper output;
