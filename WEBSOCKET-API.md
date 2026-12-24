@@ -194,7 +194,7 @@ mempool 内容不写入已确认 coin 的确认/花费高度。移出池不代�
 
 ## 测试环境验证记录（2026-12-24）
 
-测试机 jpu9020 使用 Native AOT 镜像 `wizicer/pawket_api:853be94`；公网入口为本文所列地址。完整迁移测试通过 88/88，0 跳过，其中新增 WebSocket 相关用例 10 项。
+首次验证时，测试机 jpu9020 使用 Native AOT 镜像 `wizicer/pawket_api:853be94`；公网入口为本文所列地址。当时完整迁移测试通过 88/88，0 跳过，其中新增 WebSocket 相关用例 10 项。
 
 - 公网验证了并发请求关联、版本/网络/coin 查询、无效提交参数、取消成功与 subscription_not_found、mempool 初始快照及 ready 顺序、真实区块 h/t 事件。
 - 使用即时 Chia RPC 样本对照，非空 hint 订阅和 coin ID 订阅均返回预期 coin。样本交易可能在采样后离池，不能把旧样本永久当作非空基线。
@@ -203,3 +203,18 @@ mempool 内容不写入已确认 coin 的确认/花费高度。移出池不代�
 - 回归后 API 容器即时内存约 202 MiB；这是一次采样，不是压力测试峰值。观察到一次 Chia 区块 RPC 结果暂不完整，区块观察器保留原链点并在下一轮重试。
 
 交易提交/offer 上传沿用原业务服务，本轮未发送真实交易或真实 offer。重组匹配使用 SQLite 单元场景验证，未对运行中的真实节点制造重组。
+
+### 前三个 coin 方法的强制非空覆盖
+
+`tests/migration/WebSocketCoinCoverageTests.cs` 新增 8 个默认执行的正向/边界用例；无需设置实时 mempool 样本环境变量，不接受用空结果、error 或 busy 代替成功：
+
+| 方法 | 用例数 | 强制验证的内容 |
+| --- | --- | --- |
+| `coins.byHashes` | 2 | 每页 1/2 条均为非空；完整 coin 字段与同快照 HTTP 查询一致；续页完整响应一致、链点相同且 coin 不重复 |
+| `coins.byIds` | 1 | 固定已花费 coin 的全部字段与记录样本一致，包括完整 puzzleReveal/solution；重复 ID 去重；指定快照后完整响应一致 |
+| `coins.subscribe` | 4 | puzzleHash、hint、both、coin ID 各一例；非空 snapshot → ready → chain.changed → removed → added；重连重新取得完整非空快照，每条消息核对完整数据 |
+| `coins.subscribe` 上限 | 1 | 真实 WebSocket 上成功返回全部 100 条，再增加到 101 条时明确报错 |
+
+查询用例访问测试环境；订阅用例在开发机启动实际 Kestrel/WebSocket 端点，以已记录的真实 Chia RPC 数据控制观察输入，主链匹配仍使用只读 SQLite 查询。输入样本为 `fixtures/websocket-mempool.json`（2 个创建 coin、1 个花费 coin，参考 coin ID 来自官方 chia_rs），完整已花费记录为 `fixtures/websocket-spent-coin.json`。这使默认回归不再依赖某笔交易此刻仍在真实 mempool 中。
+
+补充验证时 jpu9020 已更新为 Native AOT 镜像 `wizicer/pawket_api:0ebcf69`。新增 8 个用例全部通过，完整迁移回归 **96/96 通过、0 跳过**；WebSocket 相关用例合计 18 项。报告保存在开发机 `.publish/test-results/websocket-nonempty-coverage.trx`。
