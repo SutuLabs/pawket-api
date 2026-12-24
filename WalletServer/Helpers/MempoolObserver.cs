@@ -156,6 +156,13 @@ public sealed class MempoolObserver(ChiaRpcClient rpc, ChiaCoinStore store,
 {
     internal PoolSnapshot? Current => Volatile.Read(ref current);
     private PoolSnapshot? current;
+    internal static void Reconcile(HashSet<string> requested, HashSet<string> present,
+        Dictionary<string, PoolTransaction> loaded)
+    {
+        if (requested.Intersect(present).Any(x => !loaded.ContainsKey(x)))
+            throw new InvalidDataException("A still-present mempool transaction could not be read");
+        foreach (var old in loaded.Keys.Where(x => !present.Contains(x)).ToArray()) loaded.Remove(old);
+    }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var cache = new Dictionary<string, PoolTransaction>();
@@ -188,11 +195,12 @@ public sealed class MempoolObserver(ChiaRpcClient rpc, ChiaCoinStore store,
                         });
                     foreach (var tx in added) cache[tx.Id] = tx;
                     var now = (await rpc.GetMempoolIds(timeout.Token)).ToHashSet();
-                    if (now.Any(x => !cache.ContainsKey(x))) throw new InvalidDataException("Mempool changed during observation; retrying");
-                    foreach (var old in cache.Keys.Where(x => !now.Contains(x)).ToArray()) cache.Remove(old);
+                    // Newly arrived IDs belong to the next observation batch. They are not a failed
+                    // detail fetch from this batch, and normal pool churn must not invalidate subscribers.
+                    Reconcile(ids, now, cache);
                     var coinCount = cache.Values.Sum(x => (long)x.Creates.Length + x.Spends.Length);
                     if (coinCount > 200000) throw new InvalidDataException("Mempool coin limit exceeded");
-                    if (Current is not null && Current.Transactions.Keys.ToHashSet().SetEquals(now)) continue;
+                    if (Current is not null && Current.Transactions.Keys.ToHashSet().SetEquals(cache.Keys)) continue;
                     using var db = store.Open();
                     using var txRead = db.BeginTransaction(deferred: true);
                     var creates = cache.Values.SelectMany(x => x.Creates).DistinctBy(x => x.CoinId).ToDictionary(x => x.CoinId);
