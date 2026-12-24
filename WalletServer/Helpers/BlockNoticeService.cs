@@ -6,7 +6,8 @@ namespace WalletServer.Helpers;
 public sealed record BlockNotice(
     [property: JsonPropertyName("h")] uint Height,
     [property: JsonPropertyName("t")] int IsTransactionBlock,
-    [property: JsonIgnore] string HeaderHash);
+    [property: JsonIgnore] string HeaderHash,
+    [property: JsonIgnore] bool Reorg = false);
 
 /// <summary>One node observer broadcasts new main-chain blocks to all SSE subscribers.</summary>
 public sealed class BlockNoticeService(ChiaCoinStore store, ChiaRpcClient rpc,
@@ -61,7 +62,7 @@ public sealed class BlockNoticeService(ChiaCoinStore store, ChiaRpcClient rpc,
                                 if (notices.Length != end - from ||
                                     notices[0].Height != from || notices[^1].Height != end - 1)
                                     throw new InvalidDataException("Incomplete Chia block records");
-                                foreach (var notice in notices) Broadcast(notice);
+                                foreach (var notice in notices) Broadcast(notice with { Reorg = !oldStillMain });
                                 if (end > latest.Height) break;
                                 from = end;
                             }

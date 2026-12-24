@@ -103,6 +103,20 @@ public class WalletWebSocketTests
             Assert.Empty(snapshot.RootElement.GetProperty("data").GetProperty("items").EnumerateArray());
         }
         using (var ready = await Receive()) Assert.Equal("mempool.ready", ready.RootElement.GetProperty("event").GetString());
+        await Send("{\"id\":7,\"method\":\"coins.byIds\",\"params\":{\"coinIds\":[\"" + new string('0',64) + "\"]}}");
+        using (var coins = await Receive())
+        {
+            Assert.Equal(7, coins.RootElement.GetProperty("id").GetInt32());
+            var result = coins.RootElement.GetProperty("result");
+            Assert.Equal(64, result.GetProperty("snapshotHeaderHash").GetString()!.Length);
+            Assert.Empty(result.GetProperty("coins").EnumerateArray());
+        }
+        await Send("{\"id\":8,\"method\":\"offers.upload\",\"params\":{\"offer\":\"\"}}");
+        using (var invalid = await Receive()) Assert.Equal("invalid_request", invalid.RootElement.GetProperty("error").GetProperty("code").GetString());
+        await Send("{\"id\":9,\"method\":\"tx.push\",\"params\":{}}");
+        using (var invalid = await Receive()) Assert.True(invalid.RootElement.TryGetProperty("error", out _));
+        await Send("{\"id\":10,\"method\":\"unknown\"}");
+        using (var invalid = await Receive()) Assert.Equal("unknown_method", invalid.RootElement.GetProperty("error").GetProperty("code").GetString());
         await client.CloseAsync(WebSocketCloseStatus.NormalClosure, "Test finished", timeout.Token);
     }
 }

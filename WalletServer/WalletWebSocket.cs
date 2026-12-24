@@ -35,6 +35,7 @@ internal static class WalletWebSocket
         public PoolSnapshot? Pool;
         public bool PoolStarted, PoolStopped;
         public Dictionary<string, JsonObject> Items = [];
+        public long CreatedAt = Environment.TickCount64;
     }
 
     private sealed class Session(HttpContext context, WebSocket socket)
@@ -236,6 +237,7 @@ internal static class WalletWebSocket
         private async Task Observe()
         {
             var observer = context.RequestServices.GetRequiredService<MempoolObserver>();
+            var chainChanges = context.RequestServices.GetRequiredService<ChainChangeCache>();
             var blocks = context.RequestServices.GetRequiredService<BlockNoticeService>().Subscribe(out var unsubscribe);
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
             try
@@ -247,13 +249,14 @@ internal static class WalletWebSocket
                         while (blocks.TryRead(out var block))
                             foreach (var sub in subscriptions.Values)
                                 if (sub.Filter is null) Event(sub, "block", new JsonObject { ["h"] = block.Height, ["t"] = block.IsTransactionBlock });
-                                else if (sub.Filter.Chain) Event(sub, "chain.changed", new JsonObject { ["h"] = block.Height });
+                                else if (sub.Filter.Chain && chainChanges.Matches(block, sub.Filter))
+                                    Event(sub, "chain.changed", new JsonObject { ["h"] = block.Height });
                         var snapshot = observer.Current;
                         foreach (var sub in subscriptions.Values.Where(x => x.Filter?.Pool == true && !x.PoolStopped))
                         {
                             if (snapshot is null)
                             {
-                                if (sub.PoolStarted)
+                                if (sub.PoolStarted || Environment.TickCount64 - sub.CreatedAt > 15000)
                                 {
                                     Event(sub, "mempool.error", new JsonObject { ["code"] = "mempool_unavailable" });
                                     sub.PoolStopped = true; sub.Items.Clear(); sub.Pool = null;
