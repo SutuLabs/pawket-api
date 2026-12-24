@@ -3,11 +3,14 @@ using System.Text;
 using System.Text.Json;
 using WalletServer.Helpers;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace WalletBackend.MigrationTests;
 
 public class WalletWebSocketTests
 {
+    private readonly ITestOutputHelper output;
+    public WalletWebSocketTests(ITestOutputHelper output) => this.output = output;
     private static readonly string Hash = new('a', 64);
     private static readonly string Hint = new('b', 64);
     private static readonly string CoinId = new('c', 64);
@@ -53,6 +56,45 @@ public class WalletWebSocketTests
         Assert.Throws<JsonException>(() => CoinSubscription.Parse(duplicate.RootElement));
         using var unknown = JsonDocument.Parse("{\"hashes\":[\"" + Hash + "\"],\"includeAnalysis\":true}");
         Assert.Throws<JsonException>(() => CoinSubscription.Parse(unknown.RootElement));
+    }
+
+    [Fact]
+    public async Task ConcurrentConnectionsReceiveCorrelatedResultsOrExplicitBusy()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var url = new UriBuilder(Environment.GetEnvironmentVariable("PAWKET_MIGRATION_URL") ?? "http://127.0.0.1:5058") { Path = "/Wallet/ws" };
+        url.Scheme = url.Scheme == "https" ? "wss" : "ws";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var success = 0; var busy = 0;
+        await Task.WhenAll(Enumerable.Range(0, 16).Select(async connection =>
+        {
+            using var client = new ClientWebSocket();
+            await client.ConnectAsync(url.Uri, timeout.Token);
+            for (var id = 0; id < 4; id++)
+                await client.SendAsync(Encoding.UTF8.GetBytes("{\"id\":" + id + ",\"method\":\"version.get\"}").AsMemory(),
+                    WebSocketMessageType.Text, true, timeout.Token);
+            var ids = new HashSet<int>();
+            for (var i = 0; i < 4; i++)
+            {
+                using var bytes = new MemoryStream(); var buffer = new byte[4096]; ValueWebSocketReceiveResult frame;
+                do
+                {
+                    frame = await client.ReceiveAsync(buffer.AsMemory(), timeout.Token);
+                    Assert.Equal(WebSocketMessageType.Text, frame.MessageType); bytes.Write(buffer, 0, frame.Count);
+                } while (!frame.EndOfMessage);
+                using var message = JsonDocument.Parse(bytes.ToArray()); var root = message.RootElement;
+                Assert.True(ids.Add(root.GetProperty("id").GetInt32()));
+                if (root.TryGetProperty("result", out var result))
+                { Assert.Equal(1, result.GetProperty("protocolVersion").GetInt32()); Interlocked.Increment(ref success); }
+                else
+                { Assert.Equal("busy", root.GetProperty("error").GetProperty("code").GetString()); Interlocked.Increment(ref busy); }
+            }
+            Assert.Equal(4, ids.Count);
+            await client.CloseAsync(WebSocketCloseStatus.NormalClosure, "Load test finished", timeout.Token);
+        }));
+        output.WriteLine($"16 connections, 64 requests: success={success}, busy={busy}, elapsed={watch.Elapsed.TotalSeconds:F2}s");
+        Assert.Equal(64, success + busy);
+        Assert.True(success > 0);
     }
 
     [Fact]
