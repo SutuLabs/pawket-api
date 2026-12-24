@@ -1,0 +1,12 @@
+{
+  "coinId": "49d86d00f54860ec6f08b60203537a572b7525e1f81e6a6813ce55083f487fe4",
+  "parentCoinId": "fc788c6963b693ab5a40f618974360fa7c5cc16420cd0d6cd05b8fbd4dd530ab",
+  "puzzleHash": "0eb720d9195ffe59684b62b12d54791be7ad3bb6207f5eb92e0e1b40ecbc1155",
+  "amountHex": "01",
+  "confirmedBlockIndex": 2717527,
+  "spentBlockIndex": 2717527,
+  "coinbase": false,
+  "timestamp": 1666448600,
+  "puzzleReveal": "ff02ffff01ff02ffff01ff02ffff03ff0bffff01ff02ffff03ffff09ff05ffff1dff0bffff1effff0bff0bffff02ff06ffff04ff02ffff04ff17ff8080808080808080ffff01ff02ff17ff2f80ffff01ff088080ff0180ffff01ff04ffff04ff04ffff04ff05ffff04ffff02ff06ffff04ff02ffff04ff17ff80808080ff80808080ffff02ff17ff2f808080ff0180ffff04ffff01ff32ff02ffff03ffff07ff0580ffff01ff0bffff0102ffff02ff06ffff04ff02ffff04ff09ff80808080ffff02ff06ffff04ff02ffff04ff0dff8080808080ffff01ff0bffff0101ff058080ff0180ff018080ffff04ffff01b0a0ea9df64dd859d6d7e648fec94b35ee0512670e68c0a83c520948dc164d817d39c402002db1cf716caa1335022c8338ff018080",
+  "solution": "ff80ffff01ffff33ffa04c4b3c755718237df6f5c918c5deab8b47907977f31509ef3487625dbeddec9fff018080ff8080"
+}
