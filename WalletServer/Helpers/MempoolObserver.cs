@@ -108,7 +108,7 @@ internal sealed class PoolSnapshot
                     var hinted = filter.MatchBy == "puzzleHash" ? [] : coin.Hints.Where(filter.Hashes.Contains).ToArray();
                     if (!direct && hinted.Length == 0 && !filter.CoinIds.Contains(coin.CoinId)) continue;
                     if (++count > 100) throw new PoolLimitException();
-                    result.Add(coin.Json(hinted.Where(h => h != coin.PuzzleHash).Distinct().ToArray()));
+                    result.Add((JsonNode)coin.Json(hinted.Where(h => h != coin.PuzzleHash).Distinct().ToArray()));
                 }
                 return result;
             }
