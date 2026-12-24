@@ -147,7 +147,7 @@ public class WalletWebSocketTests
     public async Task WebSocketMultiplexesQueriesAndDistinguishesMissingSubscriptions()
     {
         using var client = new ClientWebSocket();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
         var url = new UriBuilder(Environment.GetEnvironmentVariable("PAWKET_MIGRATION_URL") ?? "http://127.0.0.1:5058")
         { Path = "/Wallet/ws" };
         url.Scheme = url.Scheme == "https" ? "wss" : "ws";
@@ -222,6 +222,17 @@ public class WalletWebSocketTests
         using (var invalid = await Receive()) Assert.True(invalid.RootElement.TryGetProperty("error", out _));
         await Send("{\"id\":10,\"method\":\"unknown\"}");
         using (var invalid = await Receive()) Assert.Equal("unknown_method", invalid.RootElement.GetProperty("error").GetProperty("code").GetString());
+        await Send("{\"id\":11,\"method\":\"blocks.subscribe\"}");
+        using (var response = await Receive()) Assert.Equal(11, response.RootElement.GetProperty("id").GetInt32());
+        while (true)
+        {
+            using var response = await Receive(); var root = response.RootElement;
+            if (root.GetProperty("event").GetString() != "block") continue;
+            var block = root.GetProperty("data");
+            Assert.Equal(2, block.EnumerateObject().Count());
+            Assert.True(block.GetProperty("h").GetUInt32() > 0);
+            Assert.Contains(block.GetProperty("t").GetInt32(), new[] { 0, 1 }); break;
+        }
         await client.CloseAsync(WebSocketCloseStatus.NormalClosure, "Test finished", timeout.Token);
     }
 }
