@@ -9,6 +9,8 @@ internal static class ApiEndpoints
     public static void Map(WebApplication app)
     {
         var wallet = app.MapGroup("/Wallet");
+        wallet.MapGet("/ws", WalletWebSocket.Handle)
+            .WithSummary("Unified wallet WebSocket queries and subscriptions");
         wallet.MapGet("/blocks/stream", StreamBlocks)
             .WithSummary("Subscribe to new main-chain block notices via SSE")
             .WithDescription("Each block event contains h (height) and t (1 for a transaction block, otherwise 0). " +

@@ -45,6 +45,8 @@ builder.Services.AddSingleton<ChiaRpcClient>();
 builder.Services.AddSingleton<ChiaWalletData>();
 builder.Services.AddSingleton<BlockNoticeService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<BlockNoticeService>());
+builder.Services.AddSingleton<MempoolObserver>();
+builder.Services.AddHostedService(services => services.GetRequiredService<MempoolObserver>());
 builder.Services.AddSingleton<OnlineCounter>();
 
 builder.Services.AddResponseCompression(options =>
@@ -65,6 +67,8 @@ if (app.Environment.IsDevelopment())
 
 // Configure the HTTP request pipeline.
 app.UseCors();
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20),
+    KeepAliveTimeout = TimeSpan.FromSeconds(20) });
 
 ApiEndpoints.Map(app);
 app.UseHttpMetrics();

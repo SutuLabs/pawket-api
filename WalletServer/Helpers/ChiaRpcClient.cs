@@ -37,6 +37,19 @@ public sealed class ChiaRpcClient : IDisposable
         return peak.ValueKind == JsonValueKind.Null ? 0 : peak.GetProperty("height").GetInt64();
     }
 
+    public async Task<string[]> GetMempoolIds(CancellationToken cancellationToken)
+    {
+        using var response = await Post("get_all_mempool_tx_ids", "{}", cancellationToken);
+        return response.RootElement.GetProperty("tx_ids").EnumerateArray()
+            .Select(x => PoolTransaction.Hex(x.GetString()!)).ToArray();
+    }
+
+    public async Task<PoolTransaction> GetMempoolTransaction(string id, CancellationToken cancellationToken)
+    {
+        using var response = await Post("get_mempool_item_by_tx_id", "{\"tx_id\":\"" + id + "\"}", cancellationToken);
+        return PoolTransaction.Parse(id, response.RootElement.GetProperty("mempool_item"));
+    }
+
     public async Task<BlockNotice[]> GetBlockNotices(uint start, uint end,
         CancellationToken cancellationToken = default)
     {
