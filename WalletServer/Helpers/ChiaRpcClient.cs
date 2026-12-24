@@ -44,7 +44,7 @@ public sealed class ChiaRpcClient : IDisposable
             .Select(x => PoolTransaction.Hex(x.GetString()!)).ToArray();
     }
 
-    public async Task<PoolTransaction> GetMempoolTransaction(string id, CancellationToken cancellationToken)
+    internal async Task<PoolTransaction> GetMempoolTransaction(string id, CancellationToken cancellationToken)
     {
         using var response = await Post("get_mempool_item_by_tx_id", "{\"tx_id\":\"" + id + "\"}", cancellationToken);
         return PoolTransaction.Parse(id, response.RootElement.GetProperty("mempool_item"));
